@@ -4,6 +4,7 @@ import time
 from google.genai import types
 from pydantic import ValidationError
 
+from .incident_response import REPORT, generate_action_plan, generate_complaint_draft
 from .incident_schema import Update
 from .risk_engine import assess
 
@@ -21,14 +22,10 @@ EMERGENCY = {
     "telugu": "వెంటనే మీ బ్యాంకు అధికారిక నంబరుకు కాల్ చేసి మరిన్ని లావాదేవీలు ఆపమని అడగండి. ఇప్పుడే 1930కు కాల్ చేయండి. ఆధారాలు దాచండి. https://cybercrime.gov.in లో ఫిర్యాదు చేయండి. OTP లేదా PIN చెప్పకండి.",
     "tenglish": "Ventane mee bank official number ki call chesi transfers aapamani adagandi. Ippude 1930 ki call cheyandi. Evidence save chesi https://cybercrime.gov.in lo report cheyandi. OTP, PIN evariki cheppakandi.",
 }
-REPORT = {
-    "english": "Report at https://cybercrime.gov.in. For financial fraud call 1930 and contact your bank immediately. You must review and submit the report yourself.",
-    "telugu": "https://cybercrime.gov.in లో మీరే వివరాలు చూసి ఫిర్యాదు చేయండి. డబ్బు పోతే వెంటనే 1930కి, మీ బ్యాంకుకి కాల్ చేయండి.",
-    "tenglish": "https://cybercrime.gov.in lo details check chesi meere report cheyandi. Money fraud ayithe ventane 1930 ki, mee bank ki call cheyandi.",
-}
 
 
-def declarations():
+
+def declarations(descriptions=DESCRIPTIONS):
     # The SDK needs optional properties without Pydantic's nullable unions.
     fields = {}
     for key, spec in Update.model_json_schema()["properties"].items():
@@ -37,11 +34,18 @@ def declarations():
         types.FunctionDeclaration(name=name, description=description,
             parameters=types.Schema(type="OBJECT", properties=fields)
             if name == "update_incident_context" else None)
-        for name, description in DESCRIPTIONS.items()
+        for name, description in descriptions.items()
     ])]
 
 
 TOOLS = declarations()
+TEXT_ACTIONS = {"generate_action_plan": generate_action_plan,
+                "generate_complaint_draft": generate_complaint_draft}
+TEXT_TOOLS = declarations({
+    **DESCRIPTIONS,
+    "generate_action_plan": "Read the current case action plan. No arguments.",
+    "generate_complaint_draft": "Read a review-only complaint draft. No arguments.",
+})
 
 
 def execute(case, name, args):
@@ -84,12 +88,19 @@ class ToolBudget:
     def __init__(self):
         self.remaining = 5
 
-    def run(self, case, calls):
+    def run(self, case, calls, *, text=False):
         if not calls or len(calls) > self.remaining:
             raise ValueError("Tool limit")
         self.remaining -= len(calls)
         results = []
         for call in calls:
-            response = execute(case, call.name, {} if call.args is None else call.args)
+            args = {} if call.args is None else call.args
+            if text and call.name in TEXT_ACTIONS:
+                if not isinstance(args, dict) or args:
+                    raise ValueError("Unexpected arguments")
+                response = TEXT_ACTIONS[call.name](case)
+                case.tools.append(call.name)
+            else:
+                response = execute(case, call.name, args)
             results.append(types.FunctionResponse(name=call.name, id=call.id, response=response))
         return results

@@ -6,9 +6,9 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 5 implemented.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported account-side failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
+**Phase 6 implemented for text.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported account-side failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
 
- The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The seven controlled Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
+ The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The nine controlled text Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
 
 The project owner reported successful initial Phase 2 text and English voice tests. Phase 3 automated tests use simulated Gemini responses. Real tool selection, spoken follow-ups and multilingual quality still need manual testing.
 
@@ -61,6 +61,14 @@ A citizen could describe a message in their preferred language or share a screen
 | 5 | Explainable risk assessment | Implemented, synthetic tests |
 
 Test each module and obtain approval before advancing.
+
+## Phase 6 — Incident assistance
+
+`backend/incident_response.py` adds a local plan and an English review draft to the risk dashboard. The plan uses the selected language, session answers and current provider findings. Emergency guidance works without Gemini. The two new tools let Gemini explain the results. Gemini Live integration is deferred to the final phase.
+
+**Try it** at `/app/`. Send “I lost money via UPI after an SMS” in text mode. Check that the bank and 1930 come first. Expand the complaint, copy it and compare the downloaded text with the preview. Clear the case before another test. Run `python -m pytest -q tests/test_incident_response.py` for synthetic checks of emergency advice, evidence expiry, draft accuracy and tool validation.
+
+**Limits** — Check the detected facts yourself. Complete missing dates, amounts and prior actions privately in the downloaded file. Clipboard access may require HTTPS or localhost. Clear does not erase downloads or clipboard contents. The official portal opens only on click. Cyber Astra sends no complaint.
 
 ## Phase 5 — Understanding the dashboard
 
@@ -189,13 +197,15 @@ Text, link, screenshot or microphone
 - **backend/incident_schema.py** defines a small incident form. Update accepts only listed choices and true/false facts. Incident.missing() uses those facts to return unanswered fields in order. For example, after a click, sharing sensitive information matters. No field accepts the actual password.
 - **backend/session_manager.py** keeps separate forms for different browsers. browser_case uses a random cookie to find or create a Case. Case.apply saves a validated change. Case.context produces a short summary for Gemini. Sessions.get and expire remove stale or excess cases. For example, one browser's yes can mean clicked while another browser is still describing a call.
 - **backend/agent.py** decides what happens next. observe recognizes common statements, priority returns urgent or reporting advice locally, and instructions combines the selected language with known facts. complete sends the current input to Gemini and passes its tool requests to ToolBudget. finish selects one outstanding text question. For example, a yes following a question about sharing can trigger a payment question.
-- **backend/agent_tools.py** describes the seven available actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
+- **backend/agent_tools.py** describes the nine available text actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
 - **tests/test_agent.py** sends synthetic requests and simulated SDK replies through the application. It checks the answers, case boundaries and permitted actions. For example, a mock model requesting a shell command must receive no access.
 
 ### Available functions
 
 | Function | Inputs and result |
 | --- | --- |
+| generate_action_plan | No arguments. Read immediate steps, evidence and reporting advice for this case. |
+| generate_complaint_draft | No arguments. Return the review-only draft. |
 | assess_fraud_risk | No arguments. Return the backend assessment for the current case. |
 | check_url_reputation | No arguments. Read only the latest approved evidence for this session. |
 | get_incident_context | No arguments. Returns the current case summary and missing facts. |
@@ -250,7 +260,7 @@ See Google's [Live guide](https://ai.google.dev/gemini-api/docs/live-guide) and 
 
 ## Windows PowerShell setup
 
-Install Python 3.12 with the Windows Python launcher. Open PowerShell in the Phase 5 project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
+Install Python 3.12 with the Windows Python launcher. Open PowerShell in the project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
 
 ```powershell
 py -3.12 -m venv .venv

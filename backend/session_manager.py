@@ -43,6 +43,12 @@ class Case:
 
     def apply(self, update: Update, *, inferred=False):
         changes = update.model_dump(exclude_none=True)
+        # Keep model-only labels out of citizen complaint drafts.
+        for key in changes.keys() & {"category", "channel"}:
+            if not inferred:
+                self.inferred.discard(key)
+            elif changes[key] != getattr(self.incident, key):
+                self.inferred.add(key)
         if inferred:
             self.inferred.update(changes.keys() & {"shared", "lost_money", "ongoing"})
             if "requested" in changes or changes.get("category") in {"impersonation", "digital_arrest"}:

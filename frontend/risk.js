@@ -62,10 +62,9 @@ export async function refreshRisk(facts = null) {
     node("h2",words.title,head);
     const level = words.levels[["LOW","MEDIUM","HIGH","CRITICAL",null].indexOf(data.level)];
     node("strong",level + (data.score === null ? "" : " · "+data.score+"/100"),head);
-    if (data.emergency_override) node("strong",words.urgent+" — "+data.actions[0],panel).setAttribute("role","alert");
+    if (data.emergency_override) node("strong",words.urgent+" — "+data.plan.immediate[0],panel).setAttribute("role","alert");
     node("p",data.explanation,panel);
-    const list = node("ul","",panel);
-    for (const action of data.actions.slice(data.emergency_override ? 1 : 0)) node("li",action,list);
+    showAssistance(data, lang);
     node("strong",words.completeness+" · "+data.completeness,panel);
     const rows = node("div","",panel);
     rows.className = "riskRows";
@@ -106,4 +105,52 @@ export async function refreshRisk(facts = null) {
   } catch {
     if (id === revision) { panel.hidden = false; panel.className = ""; panel.textContent = words.error; }
   }
+}
+
+function showAssistance(data, lang) {
+  const labels = {
+    english: ["Personalized action plan", "Act now", "Keep evidence", "Reporting", "Complaint draft · review before use", "Copy complaint", "Download .txt", "Copied", "Select and copy manually"],
+    telugu: ["మీ కార్యాచరణ", "వెంటనే చేయండి", "ఆధారాలు దాచండి", "ఫిర్యాదు", "ఫిర్యాదు ముసాయిదా · తనిఖీ చేయండి", "కాపీ చేయండి", "డౌన్‌లోడ్ .txt", "కాపీ అయింది", "ఎంచుకొని కాపీ చేయండి"],
+    tenglish: ["Mee action plan", "Ippude cheyandi", "Evidence dachandi", "Report cheyandi", "Complaint draft · check cheyandi", "Copy cheyandi", "Download .txt", "Copy ayyindi", "Select chesi copy cheyandi"]
+  }[lang];
+  node("h3", labels[0], panel);
+  const {immediate, evidence, reporting} = data.plan;
+  [immediate.slice(data.emergency_override ? 1 : 0), evidence, reporting].forEach((items, index) => {
+    node("strong", labels[index+1], panel);
+    const list = node("ul", "", panel);
+    for (const item of items) node("li", item, list);
+  });
+  const portal = node("a", "cybercrime.gov.in", panel);
+  portal.href = "https://cybercrime.gov.in/";
+  portal.rel = "noreferrer noopener";
+  portal.target = "_blank";
+  node("a", " · 1930", panel).href = "tel:1930";
+  const preview = node("details", "", panel);
+  node("summary", labels[4], preview);
+  const field = node("textarea", "", preview);
+  field.setAttribute("aria-label", labels[4]);
+  field.lang = "en";
+  field.readOnly = true;
+  field.rows = 12;
+  field.value = data.draft;
+  const copy = node("button", labels[5], preview);
+  const download = node("button", labels[6], preview);
+  const feedback = node("p", "", preview);
+  feedback.setAttribute("role", "status");
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      feedback.textContent = labels[7];
+    } catch {
+      field.select();
+      feedback.textContent = labels[8];
+    }
+  };
+  download.onclick = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([field.value], {type:"text/plain;charset=utf-8"}));
+    link.download = "cyber-astra-draft.txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  };
 }

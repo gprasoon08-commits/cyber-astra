@@ -4,7 +4,7 @@ import re
 
 from google.genai import types
 
-from .agent_tools import EMERGENCY, TOOLS, ToolBudget, execute
+from .agent_tools import EMERGENCY, TEXT_TOOLS, ToolBudget, execute
 from .incident_schema import Update
 from .risk_engine import assess
 from .prompts import SYSTEM
@@ -104,6 +104,10 @@ def observe(case, message, source="chat"):
 def instructions(case, language, live=False):
     mode = ("Speak one question at most, using the first relevant missing field. Record answers via the update tool."
             if live else "Give a short actionable statement without questions. The server adds the next question.")
+    if not live:
+        mode += (" For next steps call generate_action_plan. For a complaint call generate_complaint_draft."
+                 " Explain the result in the selected language. Refer to the dashboard draft for citizen review."
+                 " Never fill gaps, rewrite facts or submit anything.")
     return f"""{SYSTEM}
 Respond in {language}. Identify intent and tentative fraud category using update_incident_context.
 Record explicit facts before replying. Only update changed fields. Interpret short answers using last_question.
@@ -163,7 +167,7 @@ def finish(case, reply):
 async def complete(client, model, contents, instruction, case):
     budget = ToolBudget()
     config = types.GenerateContentConfig(
-        system_instruction=instruction, tools=TOOLS,
+        system_instruction=instruction, tools=TEXT_TOOLS,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
     for step in range(4):
         result = await client.models.generate_content(model=model, contents=contents, config=config)
@@ -172,7 +176,7 @@ async def complete(client, model, contents, instruction, case):
             return result.text
         if step == 3:
             raise ValueError("Too many tool rounds")
-        responses = budget.run(case, calls)
+        responses = budget.run(case, calls, text=True)
         if case.reported.lost_money or case.incident.lost_money:
             return EMERGENCY[case.language]
         if step == 0:

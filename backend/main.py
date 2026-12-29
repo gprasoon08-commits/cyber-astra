@@ -19,7 +19,8 @@ from .session_manager import COOKIE, browser_case, lifespan, sessions
 from .config import load_settings
 from .live import voice
 from .risk_engine import assess
-from .risk_schema import Assessment, Confirmation
+from .incident_response import Dashboard, dashboard
+from .risk_schema import Confirmation
 from .schemas import ChatRequest, ChatResponse, Language, Status
 
 app = FastAPI(
@@ -102,17 +103,17 @@ async def emergency(language: Language = "english"):
 
 
 @app.get("/api/risk")
-async def current_risk(language: Language | None = None, case=Depends(browser_case)) -> Assessment:
-    return assess(case, language)
+async def current_risk(language: Language | None = None, case=Depends(browser_case)) -> Dashboard:
+    return dashboard(case, language)
 
 
 @app.post("/api/risk")
-async def confirm_risk(data: Confirmation, case=Depends(browser_case)) -> Assessment:
+async def confirm_risk(data: Confirmation, case=Depends(browser_case)) -> Dashboard:
     if case.busy:
         raise HTTPException(409, "Finish this turn before confirming.")
     case.language = data.language
     case.confirm(**data.facts.model_dump(exclude_none=True))
-    return assess(case)
+    return dashboard(case)
 
 
 @app.post("/api/chat")

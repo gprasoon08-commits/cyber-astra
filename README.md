@@ -206,3 +206,12 @@ A successful live call returns success=true, a nonempty response and the request
 - Keep keys on the backend and review Git changes for secrets. Ignore rules cannot detect credentials in arbitrary files.
 - Check browser speech processing and privacy settings before enabling voice. Speech, language and sharing support vary by device.
 - No automatic message monitoring, direct government integration or automatic complaint submission. Never claim official submission.
+
+## Phase 3 voice recovery and retesting
+
+Restart Uvicorn after updating, then hard-refresh /app/ with Ctrl+F5. Backend connected only means the health check passed. Wait for Listening before speaking. If a live connection drops, the browser retries one transport interruption and asks you to repeat. A rejected setup can retry once without Live tools. Basic voice mode uses the available summary and transcript hints. Quota and access errors need provider-side attention. Check GEMINI_LIVE_MODEL separately from the text model. Never publish keys.
+
+- Test 3. Clear the case. Send “I accidentally transferred money to a scammer five minutes ago.” Check for immediate bank and 1930 instructions. This works without a Google connection when the backend is running.
+- Test 4. Clear the case. Type “I received a KYC SMS”. After the link question, start voice and say “Yes, I clicked the link.” Wait for the transcript, stop and type “What next?” The assistant should remember the click. It can ask whether details were shared. If you stop before any transcript or tool update reaches the server, repeat the answer in text.
+
+Both browser scenarios were exercised with a simulated provider and microphone. A real account, network and physical device still need verification.

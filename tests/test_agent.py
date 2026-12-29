@@ -203,3 +203,130 @@ def test_provider_identifies_loss(api):
     mock.return_value = reply(name="update_incident_context", lost_money=True)
     assert "1930" in send(client, "My balance went down unexpectedly").text
     assert mock.await_count == 1
+
+
+@pytest.mark.parametrize("message", [
+    "I accidentally transferred money to a scammer five minutes ago.",
+    "I've just transferred ₹5000", "Rs. 2,000 was deducted", "We have sent money",
+])
+def test_emergency_before_model(api, message):
+    client, mock = api
+    result = send(client, message)
+    assert result.is_success and "bank" in result.text and "1930" in result.text
+    mock.assert_not_called()
+
+
+def test_wire_voice_tools_and_context(api, monkeypatch):
+    """Use the actual SDK serializer and receive loop with an in-memory Google transport."""
+    import asyncio
+    import json
+    from google.genai import live
+
+    client, mock = api
+    assert "open the link" in send(client, "I received a KYC SMS").text
+    outgoing = []
+
+    class Transport:
+        def __init__(self):
+            self.frames = asyncio.Queue()
+
+        async def recv(self, **kwargs):
+            return json.dumps(await self.frames.get()).encode()
+
+        async def send(self, data):
+            packet = json.loads(data)
+            outgoing.append(packet)
+            if "setup" in packet:
+                assert "bank_kyc" in packet["setup"]["systemInstruction"]["parts"][0]["text"]
+                await self.frames.put({"setupComplete": {}})
+            elif "realtime_input" in packet:
+                await self.frames.put({"serverContent":{"inputTranscription":{"text":"Yes, I clicked the link."}}})
+                await self.frames.put({"toolCall":{"functionCalls":[
+                    {"id":"1", "name":"update_incident_context", "args":{"clicked":"yes"}}]}})
+            else:
+                await self.frames.put({"serverContent":{"modelTurn":{"parts":[
+                    {"inlineData":{"data":"AAAAAA==","mimeType":"audio/pcm;rate=24000"}}]},
+                    "turnComplete":True}})
+
+    @asynccontextmanager
+    async def transport(*args, **kwargs):
+        yield Transport()
+
+    monkeypatch.setattr(live, "ws_connect", transport)
+    with client.websocket_connect("ws://localhost/api/voice?language=english",
+                                  headers={"origin":"http://localhost"}) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_bytes(bytes(1280))
+        assert ws.receive_json()["type"] == "user"
+        assert ws.receive_bytes() == bytes(4)
+        assert ws.receive_json()["type"] == "turn"
+    assert "Invalid tool" in str(outgoing[-1])
+    assert "share sensitive" in send(client, "What next?").text
+
+
+def test_early_stop_after_yes(api, monkeypatch):
+    import asyncio
+    client, _ = api
+    send(client, "KYC message")
+
+    class Live:
+        async def receive(self):
+            yield types.LiveServerMessage(server_content=types.LiveServerContent(
+                input_transcription={"text":"Yes, I did."}))
+            await asyncio.sleep(10)
+
+    @asynccontextmanager
+    async def connect(self, **kwargs):
+        yield Live()
+
+    monkeypatch.setattr(AsyncLive, "connect", connect)
+    with client.websocket_connect("ws://localhost/api/voice?language=english",
+                                  headers={"origin":"http://localhost"}) as ws:
+        ws.receive_json()
+        assert ws.receive_json()["type"] == "user"
+    assert "share sensitive" in send(client, "What next?").text
+
+
+@pytest.mark.parametrize("code,error,expected", [
+    (403, "secret", "access denied"), (429, "secret", "quota"),
+    (1008, "secret", "GEMINI_LIVE_MODEL"), (1006, "secret", "network")
+])
+def test_live_errors(api, monkeypatch, code, error, expected):
+    from google.genai.errors import APIError
+    from starlette.websockets import WebSocketDisconnect
+
+    @asynccontextmanager
+    async def connect(self, **kwargs):
+        raise APIError(code, {"message":error})
+        yield
+
+    monkeypatch.setattr(AsyncLive, "connect", connect)
+    with api[0].websocket_connect("ws://localhost/api/voice?language=english",
+                                  headers={"origin":"http://localhost"}) as ws:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+        assert expected in exc.value.reason and error not in exc.value.reason
+
+
+def test_rejected_live_setup(api, monkeypatch):
+    import asyncio
+    from google.genai.errors import APIError
+    attempts = []
+
+    class Live:
+        async def receive(self):
+            await asyncio.sleep(10)
+            yield
+
+    @asynccontextmanager
+    async def connect(self, model, config):
+        attempts.append(bool(config.tools))
+        if config.tools:
+            raise APIError(1007, {"message":"Unsupported tool schema"})
+        yield Live()
+
+    monkeypatch.setattr(AsyncLive, "connect", connect)
+    with api[0].websocket_connect("ws://localhost/api/voice?language=english",
+                                  headers={"origin":"http://localhost"}) as ws:
+        assert ws.receive_json() == {"type":"ready", "tools":False}
+    assert attempts == [True, False]

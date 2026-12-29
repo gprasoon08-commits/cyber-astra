@@ -5,8 +5,9 @@ import time
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
 from google.genai import types
+from websockets.exceptions import ConnectionClosed
 
-from .agent import instructions, observe
+from .agent import instructions, observe, reports_loss
 from .agent_tools import EMERGENCY, TOOLS, ToolBudget
 from .prompts import LANGUAGES
 from .session_manager import COOKIE, sessions
@@ -30,25 +31,70 @@ async def upstream(ws, session):
         )
 
 
-async def downstream(ws, session, case):
+def voice_error(error):
+    """Translate provider failures without echoing raw messages, keys or transcripts."""
+    code = getattr(error, "code", None)
+    if isinstance(error, ConnectionClosed):
+        code = error.rcvd.code if error.rcvd else 1006
+    detail = str(error).lower()
+    if code == 429 or any(word in detail for word in ("quota", "resource_exhausted", "rate limit")):
+        return "Voice quota reached. Check Gemini Live quota or try later."
+    if code in (401, 403) or "api key" in detail or "permission_denied" in detail:
+        return "Gemini Live access denied. Check the server API key and its permissions."
+    if code in (404, 1008) or "not found" in detail:
+        return "Gemini Live access or model unavailable. Check GEMINI_LIVE_MODEL and account access."
+    if code in (400, 1007):
+        return "Gemini rejected the Live settings or audio. Check GEMINI_LIVE_MODEL."
+    if isinstance(error, TimeoutError):
+        return "Voice timed out. Start again."
+    if isinstance(error, ValueError):
+        return "Invalid voice data or too many tool calls. Restart voice."
+    return "Gemini Live disconnected. Check your connection and restart voice."
+
+
+class SpokenTurn:
+    """Hold only the current transcription. Commit short answers even on early stop."""
+    def __init__(self, case):
+        self.case = case
+        self.text = ""
+
+    def append(self, chunk):
+        self.text = (self.text + chunk)[-2000:]
+        # Detect urgent reports immediately without treating a partial 'yes' as final.
+        if not self.case.incident.lost_money and reports_loss(self.text):
+            observe(self.case, self.text)
+
+    def flush(self):
+        if self.text:
+            observe(self.case, self.text)
+            self.text = ""
+
+
+async def downstream(ws, session, case, turn):
     budget = ToolBudget()
-    spoken = ""
     warned = False
     while True:
         received = False
         async for event in session.receive():
             received = True
-            if event.tool_call:
-                responses = budget.run(case, event.tool_call.function_calls)
-                await session.send_tool_response(function_responses=responses)
             content = event.server_content
             if content and content.input_transcription and content.input_transcription.text:
-                spoken = (spoken + content.input_transcription.text)[-2000:]
-                # Wait for the complete turn before interpreting a short yes/no answer.
-                if spoken.casefold().strip(" .!?") not in {"yes", "no", "avunu", "ledu", "అవును", "లేదు", "కాదు"}:
-                    observe(case, spoken)
-            if content and content.turn_complete and case.pending and spoken:
-                observe(case, spoken)
+                turn.append(content.input_transcription.text)
+            if event.tool_call:
+                calls = event.tool_call.function_calls or []
+                if not calls or len(calls) > budget.remaining:
+                    raise ValueError("Tool limit")
+                try:
+                    responses = budget.run(case, calls)
+                except ValueError:
+                    # Return a refusal for invalid arguments without dropping audio.
+                    responses = [types.FunctionResponse(
+                        id=call.id, name=call.name or "unknown",
+                        response={"error": "Invalid tool or arguments. Use only declared fields."}
+                    ) for call in calls]
+                await session.send_tool_response(function_responses=responses)
+            if content and content.turn_complete:
+                turn.flush()
             if case.incident.lost_money and not warned:
                 await ws.send_json({"type": "assistant", "text": EMERGENCY[case.language]})
                 warned = True
@@ -67,7 +113,6 @@ async def downstream(ws, session, case):
                         await ws.send_bytes(blob.data)
             if content.turn_complete:
                 budget = ToolBudget()
-                spoken = ""
                 missing = case.incident.missing()
                 case.pending = missing[0] if missing and case.history else None
                 await ws.send_json({"type": "turn"})
@@ -76,8 +121,9 @@ async def downstream(ws, session, case):
 
 
 async def bridge(ws, session, case):
+    turn = SpokenTurn(case)
     tasks = [asyncio.create_task(upstream(ws, session)),
-             asyncio.create_task(downstream(ws, session, case))]
+             asyncio.create_task(downstream(ws, session, case, turn))]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -86,6 +132,7 @@ async def bridge(ws, session, case):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        turn.flush()
 
 
 async def voice(ws: WebSocket, language, settings):
@@ -113,22 +160,35 @@ async def voice(ws: WebSocket, language, settings):
         system_instruction=instructions(case, instruction, live=True),
     )
     case.busy = True
+    ready = False
     try:
         async with asyncio.timeout(300):
             async with genai.Client(api_key=key, vertexai=False).aio as client:
-                async with client.live.connect(model=settings.live_model, config=config) as session:
-                    await ws.send_json({"type": "ready"})
-                    await bridge(ws, session, case)
+                for attempt in range(2):
+                    ready = False
+                    try:
+                        async with client.live.connect(model=settings.live_model, config=config) as session:
+                            ready = True
+                            await ws.send_json({"type": "ready", "tools": bool(config.tools)})
+                            await bridge(ws, session, case)
+                            return
+                    except Exception as error:
+                        # Retry only a rejected setup, never replay audio or retry auth/quota errors.
+                        if (attempt or ready or getattr(error, "code", None) not in (400, 1007)
+                                or any(x in str(error).lower() for x in ("quota", "api key"))):
+                            raise
+                        config = config.model_copy(update={
+                            "tools": None,
+                            "system_instruction": instructions(case, instruction, live=True)
+                            + " Tool calls are unavailable. Use the supplied summary and respond directly."
+                        })
     except WebSocketDisconnect:
         return
     except Exception as error:
-        reason = "Voice unavailable. Check the connection or try text."
-        if isinstance(error, TimeoutError):
-            reason = "Voice session timed out. Start again."
-        elif getattr(error, "code", None) == 429 or "RESOURCE_EXHAUSTED" in str(error) or "quota" in str(error).lower():
-            reason = "Voice quota reached. Try later."
-        elif isinstance(error, ValueError):
-            reason = "Invalid voice data or tool request. Restart voice."
-        await ws.close(1011, reason)
+        if ws.client_state.name == "CONNECTED":
+            reason = voice_error(error)
+            if reason.startswith("Gemini Live disconnected") and not ready:
+                reason = "Gemini Live could not start. Check your network and Live model access."
+            await ws.close(1011, reason)
     finally:
         case.busy = False

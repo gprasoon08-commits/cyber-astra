@@ -19,6 +19,17 @@ QUESTIONS = {
 LANG_INDEX = {"english": 0, "telugu": 1, "tenglish": 2}
 
 
+def reports_loss(text):
+    loss = (
+        r"\b(?:i(?:'ve| have)?|we(?:'ve| have)?) (?:(?:just|already|accidentally|recently) )*(?:sent|paid|transferred|lost) "
+        r"(?:them |my |the )?(?:money|cash|rs|inr|₹|\d)|"
+        r"\b(?:money|funds|amount|account) (?:was |got |has been )?(?:deducted|debited|stolen)|"
+        r"(?:₹|rs\.?|inr)\s*[\d,]+ (?:was |got |has been )?(?:deducted|debited|stolen)|"
+        r"money (?:poyindi|debit ayyindi)|dabbulu (?:poyayi|pampanu)|డబ్బు(?:లు)? (?:పోయి|పోయా|పంపా|కట్)"
+    )
+    return bool(re.search(loss, text.casefold()))
+
+
 def observe(case, message, source="chat"):
     """Recognize common direct statements even during an outage. Never parse media as answers."""
     if source != "chat":
@@ -27,16 +38,14 @@ def observe(case, message, source="chat"):
         return
     text = message.casefold().strip(" .!?")
     facts = {}
+    if text in {"yes i did", "yes, i did", "i did"}:
+        text = "yes"
+    elif text in {"no i didn't", "no, i didn't", "i didn't"}:
+        text = "no"
     if case.pending in {"clicked", "ongoing", "lost_money", "shared"}:
         if text in {"yes", "avunu", "అవును", "no", "ledu", "లేదు", "కాదు"}:
             facts[case.pending] = text in {"yes", "avunu", "అవును"}
-    loss = (
-        r"\bi (?:(?:just|already|accidentally|recently) )*(?:sent|paid|transferred|lost) "
-        r"(?:them |my |the )?(?:money|cash|rs|inr|₹|\d)|"
-        r"\b(?:money|funds|amount|account) (?:was |got |has been )?(?:deducted|debited|stolen)|"
-        r"money (?:poyindi|debit ayyindi)|dabbulu (?:poyayi|pampanu)|డబ్బు(?:లు)? (?:పోయి|పోయా|పంపా|కట్)"
-    )
-    if re.search(loss, text):
+    if reports_loss(text):
         facts.update(lost_money=True, intent="protect")
     elif re.search(r"how (?:can|do) i report|where (?:can|do) i report|file a complaint|report cheyali|ఫిర్యాదు ఎలా", text):
         facts["intent"] = "report"

@@ -1,6 +1,6 @@
 export function voiceSession(language, status, transcript, finished) {
   let stopped = false, context, stream, socket, capture, timer, silence;
-  let playAt = 0, playing = false;
+  let playAt = 0, playing = false, retried = false, input;
   const sources = new Set();
 
   function resetAudio() {
@@ -15,6 +15,7 @@ export function voiceSession(language, status, transcript, finished) {
     stopped = true;
     clearTimeout(timer);
     resetAudio();
+    input?.disconnect();
     capture?.disconnect();
     stream?.getTracks().forEach(track => track.stop());
     socket?.close();
@@ -66,34 +67,57 @@ export function voiceSession(language, status, transcript, finished) {
       const url = new URL("/api/voice", location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("language", language);
-      socket = new WebSocket(url);
-      socket.binaryType = "arraybuffer";
-      timer = setTimeout(() => stop("Connection timed out. Try again."), 18000);
-      socket.onclose = event => stop(event.reason || "Voice disconnected. Try again or use text.");
-      socket.onmessage = ({data}) => {
-        if (stopped) return;
-        try {
-          if (data instanceof ArrayBuffer) return play(data);
-          const event = JSON.parse(data);
-          if (event.type === "ready") {
-            clearTimeout(timer);
-            status("Listening", "Speak now. Pause after your question.");
-            context.createMediaStreamSource(stream).connect(capture);
-            capture.connect(context.destination);
-            capture.port.onmessage = ({data}) => {
-              if (!stopped && !playing && !sources.size && socket.readyState === 1 &&
-                  socket.bufferedAmount < 32000) socket.send(data);
-            };
-          } else if (event.type === "interrupt") {
-            resetAudio();
-            status("Listening", "Please repeat your question slowly.");
-          } else transcript(event);
-        } catch { stop("Could not play the reply. Try text."); }
-      };
+      input = context.createMediaStreamSource(stream);
+      capture.onprocessorerror = () => stop("Audio capture stopped. Restart voice or use text.");
+      connect(url);
     } catch (error) {
       stop(error.name === "NotAllowedError" ? "Microphone access denied. Allow it in browser settings or use text." :
         "Could not start audio. Check your microphone or use text.");
     }
+  }
+
+  function connect(url) {
+    if (stopped) return;
+    socket = new WebSocket(url);
+    socket.binaryType = "arraybuffer";
+    timer = setTimeout(() => stop("Connection timed out. Try again."), 18000);
+    socket.onclose = event => {
+      if (stopped) return;
+      clearTimeout(timer);
+      input.disconnect();
+      capture.disconnect();
+      capture.port.onmessage = null;
+      resetAudio();
+      // Only retry a transport failure once. Never replay old microphone frames.
+      if (!retried && (event.code === 1006 || event.reason.startsWith("Gemini Live disconnected"))) {
+        retried = true;
+        status("Reconnecting", "Microphone paused. Please wait before repeating.");
+        timer = setTimeout(() => connect(url), 1200);
+        return;
+      }
+      stop(event.reason || "Voice connection lost. Check network and WebSocket access.");
+    };
+    socket.onmessage = ({data}) => {
+      if (stopped) return;
+      try {
+        if (data instanceof ArrayBuffer) return play(data);
+        const event = JSON.parse(data);
+        if (event.type === "ready") {
+          clearTimeout(timer);
+          status("Listening", event.tools === false ? "Basic voice mode. Live tools unavailable." :
+            retried ? "Reconnected. Please repeat your last sentence." : "Speak now. Pause after your question.");
+          input.connect(capture);
+          capture.connect(context.destination);
+          capture.port.onmessage = ({data}) => {
+            if (!stopped && !playing && !sources.size && socket.readyState === 1 &&
+                socket.bufferedAmount < 32000) socket.send(data);
+          };
+        } else if (event.type === "interrupt") {
+          resetAudio();
+          status("Listening", "Please repeat your question slowly.");
+        } else transcript(event);
+      } catch { stop("Could not play the reply. Try text."); }
+    };
   }
   start();
   return stop;

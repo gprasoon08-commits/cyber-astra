@@ -221,3 +221,32 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Cyber Astra
+# Local settings and credentials
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+service-account*.json
+service_account*.json
+*.credentials.json
+
+# Local data and SQLite sidecar files
+/data/*
+!/data/.gitkeep
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Python environments and caches
+.venv/
+*.py[cod]

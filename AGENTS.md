@@ -19,4 +19,4 @@ These instructions apply to every phase and directory.
 15. Avoid unnecessary dependencies and overengineering.
 16. Keep the interface accessible to elderly users with readable text, high contrast, large controls, plain language and a text alternative to voice.
 17. Claim a feature works only after testing it. Report limitations and untested cases.
-18. Never commit or push changes without the user's explicit approval.
+18. The user authorizes committing and pushing completed Cyber Astra updates to gprasoon08-commits/cyber-astra on main after each requested change or phase unless they instruct otherwise. Run relevant tests, check for secrets, exclude unrelated edits and verify the remote commit. Never force-push.

@@ -1,0 +1,26 @@
+import os
+from pathlib import Path
+
+from dotenv import dotenv_values
+from pydantic import BaseModel, SecretStr
+
+
+class Settings(BaseModel):
+    api_key: SecretStr
+    model: str
+    live_model: str
+
+    @property
+    def missing(self) -> list[str]:
+        fields = {"GEMINI_API_KEY": self.api_key.get_secret_value(), "GEMINI_MODEL": self.model}
+        return [name for name, value in fields.items() if not value]
+
+
+def load_settings() -> Settings:
+    local = dotenv_values(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
+
+    def read(name: str) -> str:
+        return (os.getenv(name, local.get(name)) or "").strip()
+
+    return Settings(api_key=SecretStr(read("GEMINI_API_KEY")), model=read("GEMINI_MODEL"),
+                    live_model=read("GEMINI_LIVE_MODEL"))

@@ -271,3 +271,21 @@ Restart Uvicorn after updating, then hard-refresh /app/ with Ctrl+F5. Backend co
 - Test 4. Clear the case. Type “I received a KYC SMS”. After the link question, start voice and say “Yes, I clicked the link.” Wait for the transcript, stop and type “What next?” The assistant should remember the click. It can ask whether details were shared. If you stop before any transcript or tool update reaches the server, repeat the answer in text.
 
 Both browser scenarios were exercised with a simulated provider and microphone. A real account, network and physical device still need verification.
+
+## Live startup diagnostic
+
+The previous “Gemini Live could not start” message came from the **client creation or provider handshake** branch, after FastAPI accepted the browser socket and before microphone frames were forwarded. It hid the exception type. It does not establish an internet outage. Phase 3 added Live tool declarations and Phase 4 extended them. The [documented preview model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview) supports synchronous function calls. Access, quotas and availability can change. The precise account-side cause remains unknown.
+
+In PowerShell in your project folder, use the same shell as Uvicorn. Existing process variables take precedence over the root .env. Save .env as UTF-8, with or without a BOM. Restart after changes.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m backend.live_check
+```
+
+backend/live_check.py reads the configured key and model locally and opens two real Gemini Live sessions, first audio alone, then the app configuration with transcripts and tools. It sends no microphone recording. This can use provider quota. Two READY lines verify setup only. One READY isolates failure to the second request, which may also hit a quota. No READY means check the first error. AUTH means check the key, PERMISSION means check project restrictions, MODEL or POLICY means verify model access, QUOTA means check Live limits in AI Studio, CONFIG means check supported options, SDK means reinstall the pinned versions, DNS/TLS/TRANSPORT/TIMEOUT means check the named connection stage. Never send credentials or raw logs.
+
+backend/live.py shares the configuration and error mapping with the diagnostic. Setup has a seven-second deadline per attempt, one retry for temporary transport errors or one basic-mode fallback for rejected settings. The browser can reconnect once during streaming. The backend logs only stage, category and exception class. The microphone uses 16 kHz PCM input and queues 24 kHz output. After two READY lines, hard refresh /app/ in Chrome or Edge on localhost, allow the microphone, speak after Listening, check transcripts and audible playback, then stop and restart. Check Windows microphone privacy settings and the browser's audio output if needed.
+
+tests/test_live_check.py uses the real installed SDK with a local simulated WebSocket server. It checks both setup messages and sanitized errors. This does not verify a Google account or physical audio.

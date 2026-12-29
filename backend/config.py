@@ -19,7 +19,7 @@ class Settings(BaseModel):
 
 
 def load_settings() -> Settings:
-    local = dotenv_values(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
+    local = dotenv_values(Path(__file__).resolve().parents[1] / ".env", interpolate=False, encoding="utf-8-sig")
 
     def read(name: str) -> str:
         return (os.getenv(name, local.get(name)) or "").strip()

@@ -80,7 +80,7 @@ export function voiceSession(language, status, transcript, finished) {
     if (stopped) return;
     socket = new WebSocket(url);
     socket.binaryType = "arraybuffer";
-    timer = setTimeout(() => stop("Connection timed out. Try again."), 18000);
+    timer = setTimeout(() => stop("FastAPI did not confirm Live readiness in time."), 22000);
     socket.onclose = event => {
       if (stopped) return;
       clearTimeout(timer);
@@ -89,7 +89,7 @@ export function voiceSession(language, status, transcript, finished) {
       capture.port.onmessage = null;
       resetAudio();
       // Only retry a transport failure once. Never replay old microphone frames.
-      if (!retried && (event.code === 1006 || event.reason.startsWith("Gemini Live disconnected"))) {
+      if (!retried && (event.code === 1006 || event.reason.startsWith("stream/TRANSPORT:"))) {
         retried = true;
         status("Reconnecting", "Microphone paused. Please wait before repeating.");
         timer = setTimeout(() => connect(url), 1200);

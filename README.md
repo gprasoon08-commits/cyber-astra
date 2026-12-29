@@ -6,11 +6,11 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 8 integrated. Real voice verification pending.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported startup failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
+**Conditionally ready for a supervised local demo.** See the [jury guide](JURY_GUIDE.md) for exact inputs, expected behavior, the offline fallback, timed scripts and 20 questions. Preserve the working local .env. The public static preview cannot run the agent.
 
- The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The ten shared Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
+The presenter confirmed both Google Live setup checks, microphone capture and audible playback. Earlier Gemini text connectivity was reported. Rehearse language switching, live tool selection and provider access on the presentation laptop. [Live startup diagnostic](#live-startup-diagnostic)
 
-The project owner reported successful initial Phase 2 text and English voice tests. Phase 3 automated tests use simulated Gemini responses. Real tool selection, spoken follow-ups and multilingual quality still need manual testing.
+**Final regression** — 185 automated tests passed, 0 failed, 0 skipped. External APIs were mocked. Additional Chromium checks covered the dashboard, clipboard, downloads, community reports, sharing, offline reload and mobile layout. With local FastAPI running and no provider credentials, the synthetic UPI loss produced CRITICAL at 30 points and a review draft.
 
 ## Problem statement
 
@@ -41,10 +41,10 @@ A citizen could describe a message in their preferred language or share a screen
 | Threat intelligence | VirusTotal v3 and optional Google Safe Browsing v5 |
 | Version control | Git and GitHub |
 
-## Planned system architecture
+## Implemented system architecture
 
 1. The browser accepts citizen-initiated input. Offer text whenever voice or language support is unavailable.
-2. NGINX serves the frontend and forwards API requests to FastAPI.
+2. Uvicorn runs FastAPI, serving /app/, HTTP APIs and the voice WebSocket. NGINX is not configured.
 3. FastAPI validates input and limits what reaches external services. Gemini can request approved functions. The backend validates each request and its arguments.
 4. Backend modules check external intelligence and community indicators in SQLite without opening suspect links. An independent risk engine returns reasons and uncertainty.
 5. The assistant explains the assessment and suggests next steps. The citizen reviews any draft before finalization and decides whether to open the official portal. Submission stays with the citizen.
@@ -61,9 +61,9 @@ A citizen could describe a message in their preferred language or share a screen
 | 5 | Explainable risk assessment | Implemented, synthetic tests |
 | 6 | Incident response and review drafts | Implemented |
 | 7 | Community reports and PWA | Implemented, device testing pending |
-| 8 | Live setup, shared tools and diagnostics | Integrated, physical audio and Google access unverified |
+| 8 | Live setup, shared tools and diagnostics | Team confirmed both setup checks and working audio |
 
-Test each module and obtain approval before advancing.
+
 
 ## Phase 8 — Final demo checks
 
@@ -81,7 +81,7 @@ Open https://192.168.1.20:8443/app/ on the phone. Resolve certificate warnings b
 
 **Demo** — Allow the microphone, wait for Listening, say “I got a suspicious KYC call” and answer one follow-up. Stop, review the dashboard and continue by text with “I lost money”. Check bank and 1930 guidance and copy the review draft. Clear between cases. Repeat in Telugu and Tenglish, checking playback, restart and that the mic indicator turns off. Use fictional details only.
 
-**Verification** — 183 Python and 2 Node automated checks passed, zero failed or skipped. The installed SDK serialized both setups against a local WebSocket stub. Chromium checked localhost, offline reload, sharing, community, clipboard, downloads and a 375px HTTPS layout with a temporary certificate. WSS reached the missing-key response. No cloud credentials were configured. Google handshakes, real audio, external provider responses and physical phone installation remain unverified.
+**Verification** — 183 Python and 2 Node automated checks passed, zero failed or skipped. The installed SDK serialized both setups against a local WebSocket stub. Chromium checked localhost, offline reload, sharing, community, clipboard, downloads and a 375px HTTPS layout with a temporary certificate. WSS reached the missing-key response. The presenter separately confirmed Google handshakes and working audio. Real provider responses and physical phone installation remain unverified.
 
 ## Phase 7 — Community and installation
 
@@ -101,7 +101,7 @@ Open http://127.0.0.1:8000/app/ online first. Choose Install app or Add to Home 
 
 On supported installed PWAs, share plain text or one public HTTP(S) link to Cyber Astra. The worker previews the POST locally. Review before Send and approve URL checks separately. Files, mixed fields and complex links may be rejected. If unavailable, paste in Text or URL mode. No message monitoring.
 
-**Regression** — 179 Python and two Node checks completed with zero failures or skips using synthetic data, mocks and local connections. Automated Chromium checks covered community actions, simulated share POSTs, static cache, offline reload and complaint copy/download. Physical installation, OS sharing and real provider calls remain unverified. See Phase 8 for final results.
+**Earlier Phase 7 regression** — 179 Python and two Node checks completed with zero failures or skips using synthetic data, mocks and local connections. Automated Chromium checks covered community actions, simulated share POSTs, static cache, offline reload and complaint copy/download. Physical installation, OS sharing and real provider calls remain unverified. See Phase 8 for final results.
 
 ## Phase 6 — Incident assistance
 
@@ -372,7 +372,7 @@ Both browser scenarios were exercised with a simulated provider and microphone. 
 
 ## Live startup diagnostic
 
-The previous “Gemini Live could not start” message came from the **client creation or provider handshake** branch, after FastAPI accepted the browser socket and before microphone frames were forwarded. It hid the exception type. It does not establish an internet outage. Phase 3 added Live tool declarations and Phase 4 extended them. The [documented Live model](https://ai.google.dev/gemini-api/docs/models/gemini-live-1) supports synchronous function calls. Access, quotas and availability can change. The precise account-side cause remains unknown.
+The previous “Gemini Live could not start” message came from the **client creation or provider handshake** branch, after FastAPI accepted the browser socket and before microphone frames were forwarded. It hid the exception type. It does not establish an internet outage. Phase 3 added Live tool declarations and Phase 4 extended them. The [documented Live model](https://ai.google.dev/gemini-api/docs/models/gemini-live-1) supports synchronous function calls. Access, quotas and availability can change. Both handshakes and audio subsequently worked on the presenter’s computer. The original cause was never established.
 
 In PowerShell in your project folder, use the same shell as Uvicorn. Existing process variables take precedence over the root .env. Save .env as UTF-8, with or without a BOM. Restart after changes.
 

@@ -11,8 +11,8 @@ from google import genai
 from google.genai import types
 from websockets.exceptions import ConnectionClosed
 
-from .agent import instructions, observe, reports_loss
-from .agent_tools import EMERGENCY, TOOLS, ToolBudget
+from .agent import instructions, observe, reports_loss, reports_takeover, priority
+from .agent_tools import TOOLS, ToolBudget
 from .prompts import LANGUAGES, SYSTEM
 from .session_manager import COOKIE, sessions
 
@@ -118,7 +118,7 @@ class SpokenTurn:
     def append(self, chunk):
         self.text = (self.text + chunk)[-2000:]
         # Detect urgent reports immediately without treating a partial 'yes' as final.
-        if not self.case.incident.lost_money and reports_loss(self.text):
+        if reports_loss(self.text) or reports_takeover(self.text):
             observe(self.case, self.text)
 
     def flush(self):
@@ -138,6 +138,10 @@ async def downstream(ws, session, case, turn):
             if content and content.input_transcription and content.input_transcription.text:
                 turn.append(content.input_transcription.text)
             if event.tool_call:
+                # A model may request the assessment before the final turn marker.
+                # Apply only the citizen transcript, never tool-supplied score inputs.
+                if turn.text:
+                    observe(case, turn.text)
                 calls = event.tool_call.function_calls or []
                 if not calls or len(calls) > budget.remaining:
                     raise ValueError("Tool limit")
@@ -152,8 +156,8 @@ async def downstream(ws, session, case, turn):
                 await session.send_tool_response(function_responses=responses)
             if content and content.turn_complete:
                 turn.flush()
-            if case.incident.lost_money and not warned:
-                await ws.send_json({"type": "assistant", "text": EMERGENCY[case.language]})
+            if (case.incident.lost_money or case.reported.takeover) and not warned:
+                await ws.send_json({"type": "assistant", "text": priority(case)})
                 warned = True
             if not content:
                 continue

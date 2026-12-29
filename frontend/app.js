@@ -1,3 +1,4 @@
+import {refreshRisk, clearRisk} from "./risk.js";
 import {voiceSession} from "./voice.js";
 
 const $ = id => document.getElementById(id);
@@ -40,7 +41,7 @@ function add(role, text) {
   return p;
 }
 function transcript({type, text}) {
-  if (type === "turn") { current = {}; return; }
+  if (type === "turn") { current = {}; refreshRisk(); return; }
   if (!["user","assistant"].includes(type) || !text) return;
   current[type] ??= add(type, "");
   current[type].textContent += text;
@@ -58,6 +59,7 @@ $("clear").onclick = async () => {
     busy = false;
     lock(false);
   }
+  clearRisk();
   log.replaceChildren(log.firstElementChild);
   current = {};
   resetFile();
@@ -88,6 +90,7 @@ $("start").onclick = $("orb").onclick = () => {
   const stop = voiceSession(language.value, status, transcript, reason => {
     stopVoice = null;
     voiceUI(false);
+    refreshRisk();
     status("Mic off", reason || "Describe what happened in your own words.");
   });
   if (language.disabled) stopVoice = stop;
@@ -118,7 +121,7 @@ function resetConsent() {
   $("consent").checked = false;
   $("consentText").textContent = copy[language.value][0];
 }
-language.addEventListener("change", resetConsent);
+language.addEventListener("change", () => { resetConsent(); refreshRisk(); });
 message.addEventListener("input", resetConsent);
 function evidenceCard(data) {
   const words = copy[data.language];
@@ -239,12 +242,12 @@ $("form").onsubmit = async event => {
     if (!res.ok || !data.response) return notice(data.detail || "No reply. Please retry.");
     if (data.evidence) evidenceCard(data);
     else {
-      add("user", file ? "Screenshot sent" : text);
+      add("user", file ? "Screenshot sent" : mode === "link" ? "URL" : text);
       add("assistant", data.response);
     }
     message.value = "";
     resetFile();
     notice("");
   } catch { notice("No reply. Check the backend connection and retry."); }
-  finally { resetConsent(); busy = false; lock(false); }
+  finally { resetConsent(); busy = false; lock(false); refreshRisk(); }
 };

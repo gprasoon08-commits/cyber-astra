@@ -6,7 +6,9 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 4 implemented.** The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The six controlled Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
+**Phase 5 implemented.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported account-side failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
+
+ The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The seven controlled Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
 
 The project owner reported successful initial Phase 2 text and English voice tests. Phase 3 automated tests use simulated Gemini responses. Real tool selection, spoken follow-ups and multilingual quality still need manual testing.
 
@@ -56,9 +58,52 @@ A citizen could describe a message in their preferred language or share a screen
 | 2 | Frontend, Gemini Live bridge and screenshot input | Implemented, initial user test reported |
 | 3 | Session context, adaptive questions and Gemini tools | Implemented, live verification pending |
 | 4 | Consented URL reputation lookups | Implemented, live verification pending |
-| 5 | Explainable risk assessment | Proposed |
+| 5 | Explainable risk assessment | Implemented, synthetic tests |
 
 Test each module and obtain approval before advancing.
+
+## Phase 5 — Understanding the dashboard
+
+Fraud assessment asks how urgently to protect an account. A risk factor is a clue, such as sharing a secret. Weighting means assigning more points to stronger clues. Deterministic means the same facts and current reports give the same result. Gemini can explain the rules but cannot choose points. These are prototype rules, not statistical probabilities. A low level is never a guarantee of safety.
+
+```text
+Citizen answers and recognized statements ─┐
+Consented Phase 4 provider evidence ───────┼─> risk_engine.assess → dashboard and agent tool
+Model suggestions (unconfirmed, 0 points) ┘          │
+                                            emergency override
+```
+
+| Bucket | Rule | Maximum |
+| --- | --- | ---: |
+| Link reputation | One strongest current match. Malicious 20, suspicious 10. No match, expired, missing or unavailable 0 and unresolved when applicable. | 20 |
+| Sensitive exposure | Shared sensitive information or account takeover. Both together still count once. | 25 |
+| Money | Reported loss, debit or unauthorized transaction | 30 |
+| Suspicious request | Payment, installation or credential demand, or impersonation. Multiple signals count once. | 15 |
+| Ongoing | Citizen is still in contact with the suspected fraudster | 10 |
+
+LOW covers 0–24, MEDIUM 25–49, HIGH 50–74 and CRITICAL 75–100. A reported loss, unauthorized transaction or account takeover forces CRITICAL even when the sum is lower. For example, a reported loss alone displays 30/100 and CRITICAL, with immediate bank and 1930 advice. It does not inflate the sum to 75. Use Clear to begin another incident after an emergency.
+
+Below 25, unresolved inputs suppress both the score and the level. The status becomes INSUFFICIENT_DATA. At 25 or above, the score counts the evidence available so far and can change. Completeness counts answered fields out of the five citizen questions, plus relevant link evidence when applicable. It does not measure statistical confidence. No detection does not confirm absence of fraud. A later non-match cannot erase a positive result from another provider in the same lookup. The latest approved lookup replaces the previous one.
+
+### Modules and data flow
+
+- **backend/risk_schema.py** defines Facts (yes, no or unknown), Confirmation (user answers), Factor (source, evidence, points) and Assessment (the output). It rejects extra fields and non-boolean answers so a posted score cannot enter the engine.
+- **backend/risk_rules.py** holds WEIGHTS and BANDS. The band function maps a validated integer to a level. For example 49 is Medium and 50 is High. Tune the constants here and rerun the boundary tests.
+- **backend/risk_engine.py** reads the temporary case and recent Phase 4 reports. assess counts each bucket once, identifies gaps, applies the emergency rule and returns localized advice. It never calls Gemini or a reputation service. For example shared details, impersonation and ongoing contact total 50.
+- **frontend/risk.js** requests the assessment after interactions and creates text labels and color indicators. Confirm incident details sends only changed yes/no answers. The browser does no scoring. Clear removes the panel and the case.
+- **tests/test_risk_engine.py** feeds synthetic cases into the calculator and API, including conflicting evidence and a simulated Live tool request. The tests compare results with expected levels and check isolation.
+
+GET /api/risk returns the current assessment. POST /api/risk takes a language and a facts object with shared, lost_money, request, ongoing or takeover booleans. The no-argument assess_fraud_risk tool reads only the active session. Gemini suggestions remain unconfirmed and receive zero points. A possible loss reported by the model can still prompt precautionary advice. Only citizen answers, recognized direct reports and validated provider evidence contribute points. No supporting quote or actual password is required.
+
+### Manual verification
+
+1. Open /app/, use Clear and send a synthetic KYC message. Review the missing details. Select **Confirm incident details** and answer all five questions No for a scenario without a link. Expect Low, 0 points.
+2. Change shared details to Yes. Expect Medium, 25. Add an impersonation request and ongoing contact. Expect High, 50. A repeated answer should not add more points.
+3. Clear and type “I noticed an unauthorized transaction”. Expect urgent advice and Critical, 30, even without a Gemini key. Clear again.
+4. Test another browser profile, English, Telugu and Tenglish. Start a voice turn after text and ask what factors matter. Compare the spoken explanation with the backend panel.
+5. Recheck a consented public example link. Missing provider evidence should be visible. Reports are checked for expiry when the assessment is requested. Refresh through another interaction.
+
+Direct statement matching is conservative and can misread quotations, negation or mixed speech. Always review the facts. Voice recognition can be wrong. Browser tabs in the same profile share a case. All scoring runs in memory. No real account, bank transaction, compromise or identity is verified. Use synthetic cases only.
 
 ## Phase 4 — Checking a public link
 
@@ -104,7 +149,7 @@ Use public URLs only. The app intentionally rejects IP literals, single-label an
 - INSUFFICIENT_DATA includes missing reports and empty analysis. PROVIDER_UNAVAILABLE means no usable service response. No status guarantees safety.
 - Checked is the lookup result time. Analyzed is the provider's analysis time when available. Old reports can be stale. Google warnings are attributed separately and can be incomplete or incorrect.
 - HTTPX uses a six-second deadline per provider and zero automatic retries. A 429 rate limit starts a cooldown. VirusTotal calls are also capped at four per rolling minute per process. Daily quotas apply across clients. Up to 256 results are cached in memory by a digest of the key and indicator. VirusTotal reports expire after three minutes, missing reports after one minute. Google matches and misses use cacheDuration. Restart clears memory.
-- check_url_reputation takes no arguments. It returns only the latest approved case evidence for at most three minutes and no longer than its cache lifetime. A new link requires fresh approval. The UI never takes provider fields from Gemini. AI wording may be wrong or omitted. Live tools require a compatible model. Basic voice fallback cannot call tools. No numerical risk score is calculated.
+- check_url_reputation takes no arguments. It returns only the latest approved case evidence for at most three minutes and no longer than its cache lifetime. A new link requires fresh approval. The UI never takes provider fields from Gemini. AI wording may be wrong or omitted. Live tools require a compatible model. Basic voice fallback cannot call tools. The separate Phase 5 engine can use these results.
 
 ### Manual checks
 
@@ -144,13 +189,14 @@ Text, link, screenshot or microphone
 - **backend/incident_schema.py** defines a small incident form. Update accepts only listed choices and true/false facts. Incident.missing() uses those facts to return unanswered fields in order. For example, after a click, sharing sensitive information matters. No field accepts the actual password.
 - **backend/session_manager.py** keeps separate forms for different browsers. browser_case uses a random cookie to find or create a Case. Case.apply saves a validated change. Case.context produces a short summary for Gemini. Sessions.get and expire remove stale or excess cases. For example, one browser's yes can mean clicked while another browser is still describing a call.
 - **backend/agent.py** decides what happens next. observe recognizes common statements, priority returns urgent or reporting advice locally, and instructions combines the selected language with known facts. complete sends the current input to Gemini and passes its tool requests to ToolBudget. finish selects one outstanding text question. For example, a yes following a question about sharing can trigger a payment question.
-- **backend/agent_tools.py** describes the six available actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
+- **backend/agent_tools.py** describes the seven available actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
 - **tests/test_agent.py** sends synthetic requests and simulated SDK replies through the application. It checks the answers, case boundaries and permitted actions. For example, a mock model requesting a shell command must receive no access.
 
 ### Available functions
 
 | Function | Inputs and result |
 | --- | --- |
+| assess_fraud_risk | No arguments. Return the backend assessment for the current case. |
 | check_url_reputation | No arguments. Read only the latest approved evidence for this session. |
 | get_incident_context | No arguments. Returns the current case summary and missing facts. |
 | update_incident_context | Takes only known fields such as channel, clicked, requested, shared, lost_money, ongoing, category or intent. Returns the updated summary. |
@@ -204,7 +250,7 @@ See Google's [Live guide](https://ai.google.dev/gemini-api/docs/live-guide) and 
 
 ## Windows PowerShell setup
 
-Install Python 3.12 with the Windows Python launcher. Open PowerShell in the Phase 4 project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
+Install Python 3.12 with the Windows Python launcher. Open PowerShell in the Phase 5 project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
 
 ```powershell
 py -3.12 -m venv .venv

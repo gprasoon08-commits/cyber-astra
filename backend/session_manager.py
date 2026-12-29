@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from fastapi import Request, Response
 
+from .risk_schema import Facts
 from .incident_schema import Incident, Update
 
 COOKIE = "astra_case"
@@ -26,13 +27,34 @@ class Case:
     evidence: dict | None = None
     evidence_until: float = 0
 
-    def apply(self, update: Update):
+    reported: Facts = field(default_factory=Facts)
+    inferred: set = field(default_factory=set)
+    link_seen: bool = False
+
+    def confirm(self, **answers):
+        changes = Facts.model_validate(answers).model_dump(exclude_none=True)
+        for key in ("lost_money", "takeover"):
+            if getattr(self.reported, key):
+                changes.pop(key, None)
+        self.reported = self.reported.model_copy(update=changes)
+        common = {k: v for k, v in changes.items() if k in ("shared", "lost_money", "ongoing")}
+        if common:
+            self.apply(Update(**common))
+
+    def apply(self, update: Update, *, inferred=False):
         changes = update.model_dump(exclude_none=True)
+        if inferred:
+            self.inferred.update(changes.keys() & {"shared", "lost_money", "ongoing"})
+            if "requested" in changes or changes.get("category") in {"impersonation", "digital_arrest"}:
+                self.inferred.add("request")
+            for key in self.reported.model_dump(exclude_none=True):
+                changes.pop(key, None)
         # A later model call must not silently cancel urgent guidance.
-        if self.incident.lost_money:
+        if self.incident.lost_money and inferred:
             changes.pop("lost_money", None)
         self.incident = self.incident.model_copy(update=changes)
-        self.history.append(changes)
+        if changes:
+            self.history.append(changes)
         if self.pending in changes:
             self.pending = None
 

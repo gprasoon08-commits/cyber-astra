@@ -18,6 +18,8 @@ from . import agent, gemini_client
 from .session_manager import COOKIE, browser_case, lifespan, sessions
 from .config import load_settings
 from .live import voice
+from .risk_engine import assess
+from .risk_schema import Assessment, Confirmation
 from .schemas import ChatRequest, ChatResponse, Language, Status
 
 app = FastAPI(
@@ -56,6 +58,8 @@ app.add_middleware(BodyLimit)
 @app.exception_handler(RequestValidationError)
 async def invalid_input(request, exc):
     # Default validation details may echo private input.
+    if request.url.path == "/api/risk":
+        return JSONResponse({"detail": "Use yes or no answers and a supported language."}, status_code=422)
     if request.url.path == "/api/link":
         return JSONResponse({"detail": "Check the HTTP(S) link and language."}, status_code=422)
     return JSONResponse(
@@ -97,9 +101,23 @@ async def emergency(language: Language = "english"):
     return {"response": agent.EMERGENCY[language]}
 
 
+@app.get("/api/risk")
+async def current_risk(language: Language | None = None, case=Depends(browser_case)) -> Assessment:
+    return assess(case, language)
+
+
+@app.post("/api/risk")
+async def confirm_risk(data: Confirmation, case=Depends(browser_case)) -> Assessment:
+    if case.busy:
+        raise HTTPException(409, "Finish this turn before confirming.")
+    case.language = data.language
+    case.confirm(**data.facts.model_dump(exclude_none=True))
+    return assess(case)
+
+
 @app.post("/api/chat")
 async def chat(data: ChatRequest, case=Depends(browser_case)) -> ChatResponse:
-    if re.search(r"(?i)https?:|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/|\b)", data.message) and not agent.reports_loss(data.message):
+    if re.search(r"(?i)https?:|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/|\b)", data.message) and not (agent.reports_loss(data.message) or agent.reports_takeover(data.message)):
         raise HTTPException(422, "Use URL mode to review a public link and approve sharing.")
     return await respond(data, case)
 
@@ -139,6 +157,8 @@ async def providers():
 async def link(data: Lookup, case=Depends(browser_case)):
     if case.busy:
         raise HTTPException(409, "Finish the current turn first.")
+    if case.reported.lost_money or case.reported.takeover:
+        return ChatResponse(language=data.language, response=" ".join(assess(case, data.language).actions))
     case.busy = True
     case.evidence = None
     try:

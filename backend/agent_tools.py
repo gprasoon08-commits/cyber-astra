@@ -5,8 +5,10 @@ from google.genai import types
 from pydantic import ValidationError
 
 from .incident_schema import Update
+from .risk_engine import assess
 
 DESCRIPTIONS = {
+    "assess_fraud_risk": "Read the deterministic assessment of this case. No arguments. Never provide a score or facts.",
     "check_url_reputation": "Read the latest approved URL evidence in this case. No arguments. Never supply a URL.",
     "get_incident_context": "Read the current provisional incident and unanswered fields.",
     "update_incident_context": "Record only explicit facts and tentative category/intent. Omit unknown fields.",
@@ -47,12 +49,14 @@ def execute(case, name, args):
         raise ValueError("Invalid tool")
     if name == "update_incident_context":
         try:
-            case.apply(Update.model_validate(args))
+            case.apply(Update.model_validate(args), inferred=True)
         except ValidationError:
             raise ValueError("Invalid facts") from None
     elif args:
         raise ValueError("Unexpected arguments")
     case.tools.append(name)
+    if name == "assess_fraud_risk":
+        return assess(case).model_dump(mode="json")
     if name == "check_url_reputation":
         if case.evidence and time.monotonic() < case.evidence_until:
             return case.evidence

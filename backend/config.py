@@ -6,6 +6,7 @@ from pydantic import BaseModel, SecretStr
 
 
 class Settings(BaseModel):
+    database_path: Path = Path("data/cyber_astra.db")
     api_key: SecretStr
     model: str
     live_model: str
@@ -25,6 +26,7 @@ def load_settings() -> Settings:
         return (os.getenv(name, local.get(name)) or "").strip()
 
     return Settings(api_key=SecretStr(read("GEMINI_API_KEY")), model=read("GEMINI_MODEL"),
+                    database_path=Path(__file__).resolve().parents[1] / (read("DATABASE_PATH") or "data/cyber_astra.db"),
                     vt_key=SecretStr(read("VIRUSTOTAL_API_KEY")),
                     browsing_key=SecretStr(read("GOOGLE_SAFE_BROWSING_API_KEY")),
                     live_model=read("GEMINI_LIVE_MODEL"))

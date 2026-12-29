@@ -48,6 +48,8 @@ function transcript({type, text}) {
   log.scrollTop = log.scrollHeight;
 }
 $("clear").onclick = async () => {
+  message.value = "";
+  resetConsent();
   busy = true;
   lock(true);
   try {
@@ -60,6 +62,7 @@ $("clear").onclick = async () => {
     lock(false);
   }
   clearRisk();
+  $("domain").value = ""; $("publish").checked = false; $("reports").replaceChildren();
   log.replaceChildren(log.firstElementChild);
   current = {};
   resetFile();
@@ -251,3 +254,17 @@ $("form").onsubmit = async event => {
   } catch { notice("No reply. Check the backend connection and retry."); }
   finally { resetConsent(); busy = false; lock(false); refreshRisk(); }
 };
+
+import "./community.js";
+const shared = document.documentElement.dataset.shared;
+if (shared) {
+  delete document.documentElement.dataset.shared;
+  const value = decodeURIComponent(shared);
+  if (/^https?:\/\//i.test(value)) document.querySelector('[data-mode="link"]').click();
+  message.value = value;
+  message.focus();
+  notice("Review shared content and remove private details. Press Send to confirm or Clear to discard.");
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/app/sw.js").catch(() => notice("Offline mode unavailable. Paste links in URL mode."));
+}

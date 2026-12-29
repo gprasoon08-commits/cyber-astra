@@ -117,3 +117,10 @@ aside{grid-column:1/-1;padding:20px 28px}
 #risk button{background:var(--blue);color:white;margin-top:16px;padding:12px 18px}
 #risk textarea{display:block;width:100%;box-sizing:border-box;line-height:1.5;border:1px solid #69738a;border-radius:8px;padding:12px}
 #risk button+button{margin-left:8px}
+#community{grid-column:1/-1;padding:22px;overflow-wrap:anywhere}
+#community .row{flex-wrap:wrap;margin:14px 0}
+#community button{background:var(--blue);color:white;padding:8px 16px}
+#community input:not([type=checkbox]),#community select{font:inherit;padding:10px;border:1px solid #69738a;border-radius:10px;max-width:100%;flex:1 1 290px;min-width:0}
+#community label,#reports p{display:block;margin:12px 0}
+#community summary{cursor:pointer;font-weight:600;padding:10px 0}
+#network{font-weight:bold;color:#983800}

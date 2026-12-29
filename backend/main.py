@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from . import agent, gemini_client
 from .session_manager import COOKIE, browser_case, lifespan, sessions
 from .config import load_settings
+from .community import router as community_router
 from .live import voice
 from .risk_engine import assess
 from .incident_response import Dashboard, dashboard
@@ -29,6 +30,8 @@ app = FastAPI(
     description="Backend foundation for multilingual cyber fraud prevention and intelligent incident response.",
 )
 settings = load_settings()
+app.state.community_db = settings.database_path
+app.include_router(community_router)
 MAX_BODY = 32 * 1024
 
 
@@ -50,7 +53,12 @@ class BodyLimit:
                 raise HTTPException(413, "Request exceeds size limit.")
             return event
 
-        await self.app(scope, limited_receive, send)
+        async def private_send(event):
+            if event["type"] == "http.response.start" and scope["path"].startswith("/api/"):
+                event.setdefault("headers", []).append((b"cache-control", b"no-store"))
+            await send(event)
+
+        await self.app(scope, limited_receive, private_send)
 
 
 app.add_middleware(BodyLimit)
@@ -59,6 +67,8 @@ app.add_middleware(BodyLimit)
 @app.exception_handler(RequestValidationError)
 async def invalid_input(request, exc):
     # Default validation details may echo private input.
+    if request.url.path.startswith("/api/community/"):
+        return JSONResponse({"detail": "Use a public domain only, without private details or paths."}, status_code=422)
     if request.url.path == "/api/risk":
         return JSONResponse({"detail": "Use yes or no answers and a supported language."}, status_code=422)
     if request.url.path == "/api/link":

@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cyber Astra • Cyber fraud assistance</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#4443ce">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -60,5 +62,17 @@
 </section>
 <div id="risk" hidden aria-live="polite" aria-label="Fraud risk assessment"></div>
 <aside><div class="call"><svg><use href="#phone"/></svg></div><div><strong>Lost money to fraud?</strong><p>Contact your bank immediately and call India’s cybercrime helpline.</p></div><a href="tel:1930"><svg><use href="#phone"/></svg>Call 1930</a></aside>
+<section id="community">
+<h2>Community reports · Unverified</h2>
+<p>Reports are public and may be wrong. No reports does not mean safe.</p>
+<div class="row"><input id="domain" aria-label="Public domain only" placeholder="Domain only, e.g. example.com" maxlength="254" autocomplete="off">
+<button id="lookup">Look up</button><button id="recent">Recent reports</button></div>
+<details><summary>Report suspicious domain</summary>
+<select id="category" aria-label="Suspected fraud"><option value="unknown">Unknown category</option><option value="phishing">Phishing</option><option value="upi_payment">UPI payment</option><option value="bank_kyc">Bank KYC</option><option value="job">Job offer</option><option value="investment">Investment</option><option value="fake_support">Fake support</option><option value="impersonation">Impersonation</option></select>
+<label><input type="checkbox" id="publish"> I agree to publish this public domain and suspected category. No personal data.</label>
+<button id="report">Publish report</button></details>
+<div role="status" id="reports"></div>
+<p id="network"></p><small>Gemini and external threat checks require internet. No Share option? Paste a link in URL mode.</small>
+</section>
 </main>
 </body></html>

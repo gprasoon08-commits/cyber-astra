@@ -6,7 +6,7 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 6 implemented for text.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported account-side failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
+**Phase 7 implemented.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported account-side failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
 
  The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The nine controlled text Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
 
@@ -33,11 +33,11 @@ A citizen could describe a message in their preferred language or share a screen
 
 | Layer | Technology |
 | --- | --- |
-| Browser | HTML, CSS, JavaScript, Web Audio and microphone capture, PWA planned |
+| Browser | HTML, CSS, JavaScript, Web Audio and microphone capture, installable PWA on compatible browsers |
 | Web server | Uvicorn locally, NGINX planned |
 | Backend | Python and FastAPI |
 | AI | Google Gemini API via the google-genai SDK |
-| Storage | SQLite planned |
+| Storage | SQLite for community reports |
 | Threat intelligence | VirusTotal v3 and optional Google Safe Browsing v5 |
 | Version control | Git and GitHub |
 
@@ -59,8 +59,30 @@ A citizen could describe a message in their preferred language or share a screen
 | 3 | Session context, adaptive questions and Gemini tools | Implemented, live verification pending |
 | 4 | Consented URL reputation lookups | Implemented, live verification pending |
 | 5 | Explainable risk assessment | Implemented, synthetic tests |
+| 6 | Incident response and review drafts | Implemented |
+| 7 | Community reports and PWA | Implemented, device testing pending |
 
 Test each module and obtain approval before advancing.
+
+## Phase 7 — Community and installation
+
+In **Community reports**, look up a bare public domain or view ten recent entries. Publishing requires checking consent and pressing Publish. Only enter public domains without personal identifiers. Filters cannot identify every sensitive label. No Gemini tool publishes reports. Community counts are unverified and do not affect risk scores.
+
+`backend/community.py` creates SQLite on first use at DATABASE_PATH (default `data/cyber_astra.db`). One row per normalized host keeps its first category, bounded count, first and last UTC timestamps and unverified status. The prototype limits each client address to five reports and 60 requests per minute, rejects repeat reports for the same domain within that minute and caps storage at 10,000 hosts. Limits reset on restart and apply per server process. Shared networks can share limits.
+
+**PowerShell** from the project folder with the existing virtual environment. Node 18+ is optional for worker tests.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+node --test tests/share_target.cjs
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-access-log --ws-max-size 8192
+```
+
+Open http://127.0.0.1:8000/app/ online first. Choose Install app or Add to Home Screen in a supported browser. Installation, service workers and microphone access generally require HTTPS or localhost. A phone needs its own secure deployment. Offline mode keeps only the static interface and emergency contacts. Gemini and external checks require internet. Bump the cache version in sw.js when changing static assets.
+
+On supported installed PWAs, share plain text or one public HTTP(S) link to Cyber Astra. The worker previews the POST locally. Review before Send and approve URL checks separately. Files, mixed fields and complex links may be rejected. If unavailable, paste in Text or URL mode. No message monitoring.
+
+**Regression** — 179 Python and two Node checks completed with zero failures or skips using synthetic data, mocks and local connections. Automated Chromium checks covered community actions, simulated share POSTs, static cache, offline reload and complaint copy/download. Physical installation, OS sharing and real provider calls remain unverified. Gemini Live integration testing is DEFERRED to Phase 8.
 
 ## Phase 6 — Incident assistance
 

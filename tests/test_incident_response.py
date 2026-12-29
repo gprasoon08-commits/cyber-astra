@@ -48,7 +48,7 @@ def test_current_evidence_only():
 def test_text_tools(name, key):
     call = types.FunctionCall(name=name, args={})
     budget = ToolBudget()
-    assert key in budget.run(Case(), [call], text=True)[0].response
+    assert key in budget.run(Case(), [call])[0].response
     call.args = {"amount": 500}
     with pytest.raises(ValueError):
-        budget.run(Case(), [call], text=True)
+        budget.run(Case(), [call])

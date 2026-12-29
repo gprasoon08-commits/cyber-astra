@@ -55,7 +55,9 @@ class BodyLimit:
 
         async def private_send(event):
             if event["type"] == "http.response.start" and scope["path"].startswith("/api/"):
-                event.setdefault("headers", []).append((b"cache-control", b"no-store"))
+                headers = event.setdefault("headers", [])
+                if (b"cache-control", b"no-store") not in headers:
+                    headers.append((b"cache-control", b"no-store"))
             await send(event)
 
         await self.app(scope, limited_receive, private_send)
@@ -97,7 +99,11 @@ def status() -> Status:
 
 @app.post("/api/session")
 async def start_session(case=Depends(browser_case)):
-    return {"ready": True}
+    missing = [name for name, value in (
+        ("GEMINI_API_KEY", settings.api_key.get_secret_value()),
+        ("GEMINI_LIVE_MODEL", settings.live_model),
+    ) if not value]
+    return {"ready": True, "voice_missing": missing, "busy": case.busy}
 
 
 @app.delete("/api/session")

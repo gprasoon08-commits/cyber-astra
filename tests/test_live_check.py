@@ -25,7 +25,7 @@ def test_sanitized(error, kind):
 def test_real_sdk_loopback(monkeypatch, capsys):
     """Use real WebSocket framing and SDK serialization against a local stub."""
     monkeypatch.setenv("GEMINI_API_KEY", "synthetic-secret")
-    monkeypatch.setenv("GEMINI_LIVE_MODEL", "gemini-3.1-flash-live-preview")
+    monkeypatch.setenv("GEMINI_LIVE_MODEL", "gemini-live-1")
     monkeypatch.setattr(live_check.logging, "disable", lambda level: None)
     setups = []
 
@@ -45,3 +45,23 @@ def test_real_sdk_loopback(monkeypatch, capsys):
     assert "synthetic-secret" not in capsys.readouterr().out
     assert len(setups) == 2 and "tools" not in setups[0]
     assert "check_url_reputation" in str(setups[1]["tools"])
+    assert "BLOCKING" in str(setups[1]["tools"])
+    assert "en-IN" in str(setups[1]["generationConfig"])
+
+
+@pytest.mark.parametrize("language,locale", [("english","en-IN"),("telugu","te-IN"),("tenglish","te-IN")])
+def test_live_tools(language, locale):
+    from backend.live import live_config
+    from backend.session_manager import Case
+    case = Case(language=language)
+    config = live_config(case, "gemini-live-1")
+    assert config.speech_config.language_code == locale
+    functions = config.tools[0].function_declarations
+    assert all(f.behavior.value == "BLOCKING" for f in functions)
+    assert {f.name for f in functions} == {
+        "generate_action_plan", "generate_complaint_draft", "lookup_community",
+        "get_incident_context", "update_incident_context", "assess_fraud_risk",
+        "get_emergency_guidance", "get_reporting_guidance", "get_general_safety_guidance",
+        "check_url_reputation",
+    }
+    assert not live_config(case, "legacy").tools[0].function_declarations[0].behavior

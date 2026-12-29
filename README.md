@@ -6,9 +6,9 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 7 implemented.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported account-side failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
+**Phase 8 integrated. Real voice verification pending.** The dashboard uses deterministic risk rules with separate emergency guidance. Live startup diagnostics are included. The reported startup failure still requires local verification. See [Live startup diagnostic](#live-startup-diagnostic).
 
- The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The nine controlled text Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
+ The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The ten shared Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
 
 The project owner reported successful initial Phase 2 text and English voice tests. Phase 3 automated tests use simulated Gemini responses. Real tool selection, spoken follow-ups and multilingual quality still need manual testing.
 
@@ -61,8 +61,27 @@ A citizen could describe a message in their preferred language or share a screen
 | 5 | Explainable risk assessment | Implemented, synthetic tests |
 | 6 | Incident response and review drafts | Implemented |
 | 7 | Community reports and PWA | Implemented, device testing pending |
+| 8 | Live setup, shared tools and diagnostics | Integrated, physical audio and Google access unverified |
 
 Test each module and obtain approval before advancing.
+
+## Phase 8 — Final demo checks
+
+FastAPI serves the PWA and owns the case cookie, tools, SQLite access and provider credentials. Both text and Live use the same allowlist. The [Google SDK setup](https://aistudio.google.com/docs/live-api/get-started-sdk) uses v1beta. For gemini-live-1 and gemini-4-live, [blocking calls](https://aistudio.google.com/docs/live-api/tools) wait for validated results before speaking. Use English (en-IN) or Telugu (te-IN). Tenglish uses Telugu conditioning plus a mixed-language instruction. Quality requires a listening test. Older models retain their default settings.
+
+**Upgrade** — Follow Windows setup below. Existing .env files are preserved. Set GEMINI_LIVE_MODEL=gemini-live-1 if available to your project and run the Live startup diagnostic before starting Uvicorn. The old preview ID alone does not prove a shutdown. If the old error persists, check the running Git revision, close other app tabs and refresh twice for the updated worker. An HTTPS proxy must preserve Host, forward WebSocket upgrades and pass the original scheme from a trusted proxy. Allow outbound TLS/WebSocket traffic to generativelanguage.googleapis.com on 443.
+
+**Trusted mobile demo** — On private Wi-Fi with a trusted certificate covering the computer's LAN IP, replace the example IP and certificate paths. Keep private keys outside the repository and allow inbound traffic only from the test phone. Never forward the port publicly.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 192.168.1.20 --port 8443 --ssl-certfile C:\certs\demo.pem --ssl-keyfile C:\certs\demo-key.pem --no-access-log --ws-max-size 8192
+```
+
+Open https://192.168.1.20:8443/app/ on the phone. Resolve certificate warnings before granting microphone access. The earlier public static device preview has server actions disabled.
+
+**Demo** — Allow the microphone, wait for Listening, say “I got a suspicious KYC call” and answer one follow-up. Stop, review the dashboard and continue by text with “I lost money”. Check bank and 1930 guidance and copy the review draft. Clear between cases. Repeat in Telugu and Tenglish, checking playback, restart and that the mic indicator turns off. Use fictional details only.
+
+**Verification** — 183 Python and 2 Node automated checks passed, zero failed or skipped. The installed SDK serialized both setups against a local WebSocket stub. Chromium checked localhost, offline reload, sharing, community, clipboard, downloads and a 375px HTTPS layout with a temporary certificate. WSS reached the missing-key response. No cloud credentials were configured. Google handshakes, real audio, external provider responses and physical phone installation remain unverified.
 
 ## Phase 7 — Community and installation
 
@@ -82,11 +101,11 @@ Open http://127.0.0.1:8000/app/ online first. Choose Install app or Add to Home 
 
 On supported installed PWAs, share plain text or one public HTTP(S) link to Cyber Astra. The worker previews the POST locally. Review before Send and approve URL checks separately. Files, mixed fields and complex links may be rejected. If unavailable, paste in Text or URL mode. No message monitoring.
 
-**Regression** — 179 Python and two Node checks completed with zero failures or skips using synthetic data, mocks and local connections. Automated Chromium checks covered community actions, simulated share POSTs, static cache, offline reload and complaint copy/download. Physical installation, OS sharing and real provider calls remain unverified. Gemini Live integration testing is DEFERRED to Phase 8.
+**Regression** — 179 Python and two Node checks completed with zero failures or skips using synthetic data, mocks and local connections. Automated Chromium checks covered community actions, simulated share POSTs, static cache, offline reload and complaint copy/download. Physical installation, OS sharing and real provider calls remain unverified. See Phase 8 for final results.
 
 ## Phase 6 — Incident assistance
 
-`backend/incident_response.py` adds a local plan and an English review draft to the risk dashboard. The plan uses the selected language, session answers and current provider findings. Emergency guidance works without Gemini. The two new tools let Gemini explain the results. Gemini Live integration is deferred to the final phase.
+`backend/incident_response.py` adds a local plan and an English review draft to the risk dashboard. The plan uses the selected language, session answers and current provider findings. Emergency guidance works without Gemini. The two new tools let Gemini explain the results. Live now uses the same tools when available.
 
 **Try it** at `/app/`. Send “I lost money via UPI after an SMS” in text mode. Check that the bank and 1930 come first. Expand the complaint, copy it and compare the downloaded text with the preview. Clear the case before another test. Run `python -m pytest -q tests/test_incident_response.py` for synthetic checks of emergency advice, evidence expiry, draft accuracy and tool validation.
 
@@ -219,13 +238,14 @@ Text, link, screenshot or microphone
 - **backend/incident_schema.py** defines a small incident form. Update accepts only listed choices and true/false facts. Incident.missing() uses those facts to return unanswered fields in order. For example, after a click, sharing sensitive information matters. No field accepts the actual password.
 - **backend/session_manager.py** keeps separate forms for different browsers. browser_case uses a random cookie to find or create a Case. Case.apply saves a validated change. Case.context produces a short summary for Gemini. Sessions.get and expire remove stale or excess cases. For example, one browser's yes can mean clicked while another browser is still describing a call.
 - **backend/agent.py** decides what happens next. observe recognizes common statements, priority returns urgent or reporting advice locally, and instructions combines the selected language with known facts. complete sends the current input to Gemini and passes its tool requests to ToolBudget. finish selects one outstanding text question. For example, a yes following a question about sharing can trigger a payment question.
-- **backend/agent_tools.py** describes the nine available text actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
+- **backend/agent_tools.py** describes the ten shared actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
 - **tests/test_agent.py** sends synthetic requests and simulated SDK replies through the application. It checks the answers, case boundaries and permitted actions. For example, a mock model requesting a shell command must receive no access.
 
 ### Available functions
 
 | Function | Inputs and result |
 | --- | --- |
+| lookup_community | No arguments. Read only the last manual community lookup count for three minutes. Never publish. |
 | generate_action_plan | No arguments. Read immediate steps, evidence and reporting advice for this case. |
 | generate_complaint_draft | No arguments. Return the review-only draft. |
 | assess_fraud_risk | No arguments. Return the backend assessment for the current case. |
@@ -278,7 +298,7 @@ The FastAPI application in `backend/main.py` limits chat and URL requests to 32 
 
 Start voice requests microphone access. The browser uses an AudioWorklet to capture 16 kHz mono PCM16 in 40 ms frames. FastAPI checks the origin, bounds frames and forwards audio using the Google SDK. Gemini Live returns 24 kHz PCM16 and optional transcripts. The browser queues audio and pauses microphone transmission during playback to prevent feedback. Wait for Listening before speaking again. Stop, leaving the tab, errors or the five-minute session limit release the microphone. No application audio or screenshot files are saved. Google processes submitted content under its own data policies.
 
-See Google's [Live guide](https://ai.google.dev/gemini-api/docs/live-guide) and [Live model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview). The preview model and quota may vary by account. Use localhost for development. Remote devices generally need HTTPS and secure WebSockets (WSS). Do not expose this unauthenticated demo publicly.
+See Google's [Live guide](https://ai.google.dev/gemini-api/docs/live-guide) and [Live model](https://ai.google.dev/gemini-api/docs/models/gemini-live-1). The Live model and quota may vary by account. Use localhost for development. Remote devices generally need HTTPS and secure WebSockets (WSS). Do not expose this unauthenticated demo publicly.
 
 ## Windows PowerShell setup
 
@@ -292,7 +312,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
-For live testing, create a key in [Google AI Studio](https://aistudio.google.com/apikey) with an eligible account. Enter it only after GEMINI_API_KEY= in your local .env. Keep GEMINI_MODEL=gemini-3.1-flash-lite or select another [supported text model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). If upgrading from Phase 0, fill in the existing blank model field and set GEMINI_LIVE_MODEL=gemini-3.1-flash-live-preview. If upgrading from Phase 1, replace the old blank Live setting too. Configure reputation keys as described above if eligible. No database is needed. Save, close and run the following command.
+For live testing, create a key in [Google AI Studio](https://aistudio.google.com/apikey) with an eligible account. Enter it only after GEMINI_API_KEY= in your local .env. Keep GEMINI_MODEL=gemini-3.1-flash-lite or select another [supported text model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). If upgrading from Phase 0, fill in the existing blank model field and set GEMINI_LIVE_MODEL=gemini-live-1. If upgrading from Phase 1, replace the old blank Live setting too. Configure reputation keys as described above if eligible. SQLite initializes automatically. Save, close and run the following command.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-access-log --ws-max-size 8192
@@ -352,7 +372,7 @@ Both browser scenarios were exercised with a simulated provider and microphone. 
 
 ## Live startup diagnostic
 
-The previous “Gemini Live could not start” message came from the **client creation or provider handshake** branch, after FastAPI accepted the browser socket and before microphone frames were forwarded. It hid the exception type. It does not establish an internet outage. Phase 3 added Live tool declarations and Phase 4 extended them. The [documented preview model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview) supports synchronous function calls. Access, quotas and availability can change. The precise account-side cause remains unknown.
+The previous “Gemini Live could not start” message came from the **client creation or provider handshake** branch, after FastAPI accepted the browser socket and before microphone frames were forwarded. It hid the exception type. It does not establish an internet outage. Phase 3 added Live tool declarations and Phase 4 extended them. The [documented Live model](https://ai.google.dev/gemini-api/docs/models/gemini-live-1) supports synchronous function calls. Access, quotas and availability can change. The precise account-side cause remains unknown.
 
 In PowerShell in your project folder, use the same shell as Uvicorn. Existing process variables take precedence over the root .env. Save .env as UTF-8, with or without a BOM. Restart after changes.
 

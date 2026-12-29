@@ -52,6 +52,8 @@ def diagnose(error):
         return "PERMISSION", "Gemini Live access denied. Check project permissions and key restrictions."
     if code == 404 or "not found" in detail or "model is not supported" in detail:
         return "MODEL", "Live model unavailable. Check GEMINI_LIVE_MODEL and model access."
+    if "unsupported" in detail and ("tool" in detail or "function" in detail):
+        return "CONFIG", "Live tools rejected. Check the selected model and SDK."
     if code in (400, 1007) or "invalid argument" in detail or "function declaration" in detail:
         return "CONFIG", "Gemini rejected the session configuration. Check Live model and tools."
     if code == 1008:
@@ -71,11 +73,20 @@ def diagnose(error):
     return "UNKNOWN", "Unexpected Live error. Run python -m backend.live_check for the failure stage."
 
 
-def live_config(case):
+def live_config(case, model=""):
     language = LANGUAGES[case.language] if case.language != "tenglish" else "natural spoken Telugu mixed with English"
+    tools = TOOLS
+    speech = None
+    if model.removeprefix("models/") in {"gemini-live-1", "gemini-4-live"}:
+        # Wait for validated results before speaking. Leave text and legacy schemas unchanged.
+        tools = [tool.model_copy(deep=True) for tool in TOOLS]
+        for declaration in tools[0].function_declarations:
+            declaration.behavior = types.Behavior.BLOCKING
+        speech = types.SpeechConfig(language_code="en-IN" if case.language == "english" else "te-IN")
     return types.LiveConnectConfig(
+        speech_config=speech,
         response_modalities=["AUDIO"], input_audio_transcription={},
-        output_audio_transcription={}, tools=TOOLS,
+        output_audio_transcription={}, tools=tools,
         system_instruction=instructions(case, language, live=True),
     )
 
@@ -98,7 +109,7 @@ async def connect_live(client, model, config, recover=True, language="english"):
                     raise
                 if kind == "CONFIG" and config.tools:
                     config = config.model_copy(update={
-                        "tools": None,
+                        "tools": None, "speech_config": None,
                         "system_instruction": SYSTEM + " Reply in " + LANGUAGES[language] +
                             ". No tools are available. Ask for clarification if needed."
                     })
@@ -209,7 +220,8 @@ async def voice(ws: WebSocket, language, settings):
     await ws.accept()
     key = settings.api_key.get_secret_value()
     if not key or not settings.live_model:
-        await ws.close(1008, "Voice is not configured. Check the server settings.")
+        missing = "GEMINI_API_KEY" if not key else "GEMINI_LIVE_MODEL"
+        await ws.close(1008, f"setup/CONFIG: Set {missing} in the server .env and restart.")
         return
     _, case = sessions.get(ws.cookies.get(COOKIE))
     if case.busy:
@@ -219,8 +231,8 @@ async def voice(ws: WebSocket, language, settings):
     case.busy = True
     stage = "client"
     try:
-        config = live_config(case)
-        async with genai.Client(api_key=key, vertexai=False).aio as client:
+        config = live_config(case, settings.live_model)
+        async with genai.Client(api_key=key, vertexai=False, http_options={"api_version": "v1beta"}).aio as client:
             stage = "handshake"
             async with connect_live(client, settings.live_model, config, language=language) as (session, tools):
                 stage = "stream"

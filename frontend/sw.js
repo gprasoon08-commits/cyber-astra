@@ -1,4 +1,4 @@
-const CACHE = "astra-shell-v1";
+const CACHE = "astra-shell-v2";
 const shell = ["", "style.css", "app.js", "risk.js", "community.js", "voice.js", "capture.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png"].map(path => "/app/" + path);
 self.addEventListener("install", event => event.waitUntil(

@@ -30,6 +30,8 @@ class Case:
     reported: Facts = field(default_factory=Facts)
     inferred: set = field(default_factory=set)
     link_seen: bool = False
+    community_count: int | None = None
+    community_until: float = 0
 
     def confirm(self, **answers):
         changes = Facts.model_validate(answers).model_dump(exclude_none=True)

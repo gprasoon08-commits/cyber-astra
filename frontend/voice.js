@@ -46,13 +46,26 @@ export function voiceSession(language, status, transcript, finished) {
   async function start() {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
       return stop("Voice needs a supported browser on localhost or HTTPS. Use text instead.");
+    let stage = "audio setup";
     try {
-      status("Starting", "Allow microphone access to continue.");
+      status("Starting", "Checking voice configuration…");
       context = new AudioContext({sampleRate:16000});
       await context.resume();
       if (stopped) return;
+      stage = "FastAPI session";
+      // Establish a same-origin HttpOnly cookie before a voice-first conversation.
+      const session = await fetch("/api/session", {method:"POST", signal:AbortSignal.timeout(5000)});
+      if (stopped) return;
+      if (!session.ok) return stop("Could not start a session. Try again.");
+      const {voice_missing, busy} = await session.json();
+      if (stopped) return;
+      if (voice_missing?.length) return stop("Server setup: Set " + voice_missing.join(" and ") + " in .env and restart.");
+      if (busy) return stop("Another turn is active. Finish it before restarting.");
+      stage = "audio worklet";
       await context.audioWorklet.addModule("./capture.js");
       if (stopped) return;
+      stage = "microphone";
+      status("Starting", "Allow microphone access to continue.");
       stream = await navigator.mediaDevices.getUserMedia({
         audio:{channelCount:1, echoCancellation:true, noiseSuppression:true}
       });
@@ -60,25 +73,31 @@ export function voiceSession(language, status, transcript, finished) {
       stream.getAudioTracks()[0].onended = () => stop("Microphone disconnected.");
       capture = new AudioWorkletNode(context, "capture");
       status("Connecting", "Connecting to Gemini Live…");
-      // Establish a same-origin HttpOnly cookie before a voice-first conversation.
-      const session = await fetch("/api/session", {method:"POST", signal:AbortSignal.timeout(5000)});
-      if (stopped) return;
-      if (!session.ok) return stop("Could not start a session. Try again.");
+      stage = "WebSocket";
       const url = new URL("/api/voice", location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("language", language);
+      stage = "microphone input";
       input = context.createMediaStreamSource(stream);
+      stage = "WebSocket";
       capture.onprocessorerror = () => stop("Audio capture stopped. Restart voice or use text.");
       connect(url);
     } catch (error) {
       stop(error.name === "NotAllowedError" ? "Microphone access denied. Allow it in browser settings or use text." :
-        "Could not start audio. Check your microphone or use text.");
+        stage + " failed. " + (stage === "FastAPI session" ? "Check the server connection." :
+          stage === "WebSocket" ? "Check HTTPS and WebSocket access." : "Try Chrome or Edge and check the microphone."));
     }
   }
 
   function connect(url) {
     if (stopped) return;
-    socket = new WebSocket(url);
+    let opened = false;
+    try { socket = new WebSocket(url); }
+    catch { return stop("Browser blocked the WebSocket. Check HTTPS and site permissions."); }
+    socket.onopen = () => {
+      opened = true;
+      status("Connecting", "FastAPI connected. Waiting for Gemini Live setup…");
+    };
     socket.binaryType = "arraybuffer";
     timer = setTimeout(() => stop("FastAPI did not confirm Live readiness in time."), 22000);
     socket.onclose = event => {
@@ -95,7 +114,8 @@ export function voiceSession(language, status, transcript, finished) {
         timer = setTimeout(() => connect(url), 1200);
         return;
       }
-      stop(event.reason || "Voice connection lost. Check network and WebSocket access.");
+      stop(event.reason || (opened ? "FastAPI connection lost. Check the server log for the Live stage." :
+        "WebSocket upgrade failed. Check the site origin and HTTPS proxy settings."));
     };
     socket.onmessage = ({data}) => {
       if (stopped) return;

@@ -6,9 +6,10 @@ from collections import deque
 from contextlib import closing, contextmanager
 from threading import Lock
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool, field_validator
 
+from .session_manager import browser_case
 from .incident_schema import Category
 from .threat_intel.service import validate
 
@@ -86,10 +87,13 @@ def report(data: Report, request: Request):
 
 
 @router.post("/lookup")
-def lookup(data: Domain, request: Request):
+def lookup(data: Domain, request: Request, case=Depends(browser_case)):
     limit(request)
     with database(request) as db:
         row = db.execute("SELECT * FROM threats WHERE domain=?", (data.domain,)).fetchone()
+        # Share only the count from this citizen's explicit lookup with the agent.
+        case.community_count = row["count"] if row else 0
+        case.community_until = time.monotonic() + 180
         return dict(row) if row else {"count": 0, "status": "unknown"}
 
 

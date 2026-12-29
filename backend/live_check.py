@@ -22,12 +22,15 @@ async def check():
     if not key or not settings.live_model:
         print("CONFIG: Set GEMINI_API_KEY and GEMINI_LIVE_MODEL in the project .env or this shell.")
         return 2
+    if not settings.live_model.startswith(("gemini-", "models/gemini-")):
+        print("MODEL: Use the Live model ID from AI Studio, for example gemini-live-1.")
+        return 2
     stage = "client"
     try:
-        async with genai.Client(api_key=key, vertexai=False).aio as client:
+        async with genai.Client(api_key=key, vertexai=False, http_options={"api_version": "v1beta"}).aio as client:
             for stage, config in [
                 ("minimal audio", types.LiveConnectConfig(response_modalities=["AUDIO"])),
-                ("app with transcripts and tools", live_config(Case())),
+                ("app with transcripts and tools", live_config(Case(), settings.live_model)),
             ]:
                 async with connect_live(client, settings.live_model, config, recover=False):
                     print("READY:", stage)

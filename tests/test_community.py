@@ -57,3 +57,19 @@ def test_pwa(api):
         assert api.get("/app/"+icon["src"]).content.startswith(b"\x89PNG")
     assert api.get("/app/sw.js").status_code == 200
     assert "no-store" in api.get("/api/risk").headers["cache-control"]
+
+
+def test_agent_reads_only_recent_manual_count(api):
+    from backend.agent_tools import execute
+    from backend.session_manager import COOKIE, Case, sessions
+    api.post(BASE+"report", json=REPORT)
+    api.post(BASE+"lookup", json={"domain":"example.com"})
+    case = sessions.items[api.cookies[COOKIE]]
+    result = execute(case, "lookup_community", {})
+    assert result["count"] == 1 and result["status"] == "unverified"
+    assert "example.com" not in str(result)
+    with pytest.raises(ValueError):
+        execute(case, "lookup_community", {"domain":"example.com"})
+    case.community_until = 0
+    for other in (case, Case()):
+        assert execute(other, "lookup_community", {})["status"] == "unknown"

@@ -9,6 +9,9 @@ from .incident_schema import Update
 from .risk_engine import assess
 
 DESCRIPTIONS = {
+    "generate_action_plan": "Read the current case action plan. No arguments.",
+    "generate_complaint_draft": "Read a review-only complaint draft. No arguments.",
+    "lookup_community": "Read the count from the citizen's last community lookup. No arguments.",
     "assess_fraud_risk": "Read the deterministic assessment of this case. No arguments. Never provide a score or facts.",
     "check_url_reputation": "Read the latest approved URL evidence in this case. No arguments. Never supply a URL.",
     "get_incident_context": "Read the current provisional incident and unanswered fields.",
@@ -39,13 +42,6 @@ def declarations(descriptions=DESCRIPTIONS):
 
 
 TOOLS = declarations()
-TEXT_ACTIONS = {"generate_action_plan": generate_action_plan,
-                "generate_complaint_draft": generate_complaint_draft}
-TEXT_TOOLS = declarations({
-    **DESCRIPTIONS,
-    "generate_action_plan": "Read the current case action plan. No arguments.",
-    "generate_complaint_draft": "Read a review-only complaint draft. No arguments.",
-})
 
 
 def execute(case, name, args):
@@ -59,6 +55,15 @@ def execute(case, name, args):
     elif args:
         raise ValueError("Unexpected arguments")
     case.tools.append(name)
+    if name == "generate_action_plan":
+        return generate_action_plan(case)
+    if name == "generate_complaint_draft":
+        return generate_complaint_draft(case)
+    if name == "lookup_community":
+        if case.community_count is None or time.monotonic() >= case.community_until:
+            return {"status": "unknown", "action": "Use Community reports to look up a domain."}
+        return {"status": "unverified", "count": case.community_count,
+                "scope": "last manual community lookup only, no safety conclusion"}
     if name == "assess_fraud_risk":
         return assess(case).model_dump(mode="json")
     if name == "check_url_reputation":
@@ -88,19 +93,13 @@ class ToolBudget:
     def __init__(self):
         self.remaining = 5
 
-    def run(self, case, calls, *, text=False):
+    def run(self, case, calls):
         if not calls or len(calls) > self.remaining:
             raise ValueError("Tool limit")
         self.remaining -= len(calls)
         results = []
         for call in calls:
             args = {} if call.args is None else call.args
-            if text and call.name in TEXT_ACTIONS:
-                if not isinstance(args, dict) or args:
-                    raise ValueError("Unexpected arguments")
-                response = TEXT_ACTIONS[call.name](case)
-                case.tools.append(call.name)
-            else:
-                response = execute(case, call.name, args)
+            response = execute(case, call.name, args)
             results.append(types.FunctionResponse(name=call.name, id=call.id, response=response))
         return results

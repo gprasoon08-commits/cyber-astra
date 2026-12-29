@@ -23,6 +23,8 @@ class Case:
     pending: str | None = None
     touched: float = 0
     busy: bool = False
+    evidence: dict | None = None
+    evidence_until: float = 0
 
     def apply(self, update: Update):
         changes = update.model_dump(exclude_none=True)

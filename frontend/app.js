@@ -66,7 +66,7 @@ $("clear").onclick = async () => {
 };
 function lock(value) {
   language.disabled = value;
-  for (const node of [...modes, message, $("file"), $("send"), $("clear")]) node.disabled = value;
+  for (const node of [...modes, $("consent"), message, $("file"), $("send"), $("clear")]) node.disabled = value;
   $("start").disabled = $("orb").disabled = busy;
 }
 function status(label, hint) {
@@ -97,7 +97,67 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopVoice?.("Voice stopped when you left the page.");
 });
 
+// The checkbox applies to one exact input. Never put a submitted URL in the log.
+const copy = {
+  english: ["I agree to share this public URL with configured reputation services (VirusTotal and optionally Google Safe Browsing), and the findings with Gemini. No private links.",
+    "Approve sharing first.", "Checking existing reports…", "Provider evidence", "AI explanation", "Safety steps",
+    "Malicious indicators", "Suspicious indicators", "No known threat found", "Not enough data", "Provider unavailable",
+    "Report unavailable", "Report available", "Checked", "Analyzed", "Harmless", "Undetected"],
+  telugu: ["ఈ పబ్లిక్ లింక్‌ను VirusTotal, అవసరమైతే Google Safe Browsingతో, ఫలితాలను Geminiతో పంచుకోవడానికి అంగీకరిస్తున్నాను. వ్యక్తిగత లింకులు వద్దు.",
+    "ముందుగా అనుమతి ఇవ్వండి.", "నివేదికలు చూస్తున్నాం…", "సేవల ఫలితాలు", "AI వివరణ", "రక్షణ చర్యలు",
+    "హానికర సంకేతాలు", "అనుమానాస్పద సంకేతాలు", "తెలిసిన ముప్పు కనిపించలేదు", "సమాచారం సరిపోలేదు", "సేవ అందుబాటులో లేదు",
+    "నివేదిక లేదు", "నివేదిక ఉంది", "తనిఖీ", "విశ్లేషణ", "హాని లేదన్నవి", "గుర్తించనివి"],
+  tenglish: ["Ee public link ni VirusTotal, optional Google Safe Browsing tho, results ni Gemini tho share cheyadaniki oppukuntunnanu. Private links vaddu.",
+    "Munduga permission ivvandi.", "Reports check chestunnam…", "Provider results", "AI vivarana", "Safety steps",
+    "Haani signals", "Suspicious signals", "Known threat kanapadaledu", "Data saripoledu", "Service available ledu",
+    "Report ledu", "Report undi", "Check time", "Analysis time", "Harmless", "Detect kaaledu"]
+};
+const statuses = ["MALICIOUS_INDICATORS_FOUND", "SUSPICIOUS_INDICATORS_FOUND",
+  "NO_KNOWN_THREAT_FOUND", "INSUFFICIENT_DATA", "PROVIDER_UNAVAILABLE"];
+function resetConsent() {
+  $("consent").checked = false;
+  $("consentText").textContent = copy[language.value][0];
+}
+language.addEventListener("change", resetConsent);
+message.addEventListener("input", resetConsent);
+function evidenceCard(data) {
+  const words = copy[data.language];
+  const label = status => words[6 + statuses.indexOf(status)];
+  const time = stamp => new Date(stamp).toLocaleString();
+  const heading = add("assistant", data.masked_url + "\n" + words[3] + " · " +
+    label(data.evidence.status) + "\n" + words[5] + " · " + data.response);
+  for (const row of data.evidence.findings) {
+    const lines = [row.provider + " — " + label(row.status)];
+    if (row.error) {
+      const errors = {
+        NOT_CONFIGURED: ["No API key configured", "API కీ లేదు", "API key ledu"],
+        RATE_LIMITED: ["Request limit reached", "అభ్యర్థనల పరిమితి చేరింది", "Request limit ayyindi"],
+        ACCESS_DENIED: ["Check API permissions", "API అనుమతులు చూడండి", "API permissions check cheyandi"],
+        TIMEOUT: ["Request timed out", "సమయం ముగిసింది", "Time ayipoyindi"]
+      };
+      lines.push((errors[row.error] || ["No usable reply", "సమాధానం అందలేదు", "Reply raledu"])
+        [["english","telugu","tenglish"].indexOf(data.language)]);
+    }
+    if (row.report_available != null) lines.push(words[row.report_available ? 12 : 11]);
+    if (row.counts) {
+      const c = row.counts;
+      lines.push(words[6]+" "+c.malicious+" · "+words[7]+" "+c.suspicious,
+        words[15]+" "+c.harmless+" · "+words[16]+" "+c.undetected);
+    }
+    if (row.categories?.length) lines.push(row.categories.join(", ").replaceAll("_"," "));
+    if (row.analysis_at) lines.push(words[14]+" "+time(row.analysis_at));
+    lines.push(words[13]+" "+time(row.checked_at));
+    const item = add("assistant", lines.join("\n"));
+    item.className = "evidence" + (statuses.indexOf(row.status) < 2 ? " alert" : "");
+    if (row.categories?.length) item.append(document.createElement("br"), ...Array.from(
+      $("attribution").childNodes, node => node.cloneNode(true)));
+  }
+  if (data.explanation) add("assistant", words[4]+"\n"+data.explanation);
+  log.scrollTop += heading.closest(".entry").getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
+}
+
 function resetFile() {
+  resetConsent();
   if (previewURL) URL.revokeObjectURL(previewURL);
   file = previewURL = null;
   $("file").value = "";
@@ -110,7 +170,14 @@ for (const button of modes) button.onclick = () => {
   for (const tab of modes) tab.setAttribute("aria-pressed", tab === button);
   resetFile();
   message.value = "";
-  notice(mode === "link" ? "Only the link text is examined. No reputation check." :
+  $("permission").hidden = mode !== "link";
+  if (mode === "link") {
+    $("attribution").hidden = false;
+    fetch("/api/reputation/providers").then(r => r.json()).then(p => {
+      $("attribution").hidden = !p.google;
+    }).catch(() => {});
+  }
+  notice(
     mode === "screenshot" ? "Hide personal details before sending to Gemini." : "");
   $("upload").hidden = mode !== "screenshot";
   message.hidden = !$("upload").hidden;
@@ -151,6 +218,8 @@ $("form").onsubmit = async event => {
   if (mode === "screenshot" && !file) return notice("Select a screenshot first.");
   if (mode !== "screenshot" && !text) return notice("Enter a message or link first.");
   if (mode === "link") {
+    if (!$("consent").checked) return notice(copy[language.value][1]);
+    if (message.value !== text) return notice("Remove spaces around the URL.");
     try {
       const url = new URL(text);
       if (!/^https?:\/\/\S+$/i.test(text) || url.username || url.password || text.length > 1800) throw Error();
@@ -158,21 +227,24 @@ $("form").onsubmit = async event => {
   }
   busy = true;
   lock(true);
-  notice("Waiting for Gemini…");
+  notice(mode === "link" ? copy[language.value][2] : "Waiting for Gemini…");
   try {
     const path = "/api/" + mode + (file ? "?language=" + language.value : "");
     const res = await fetch(path, {
       method:"POST", headers:{"Content-Type":file?.type || "application/json"},
-      body:file || JSON.stringify({message:text, language:language.value}),
+      body:file || JSON.stringify({message:text, language:language.value, consent:mode === "link" ? $("consent").checked : undefined}),
       signal:AbortSignal.timeout(30000)
     });
     const data = await res.json();
     if (!res.ok || !data.response) return notice(data.detail || "No reply. Please retry.");
-    add("user", file ? "Screenshot sent" : text);
-    add("assistant", data.response);
+    if (data.evidence) evidenceCard(data);
+    else {
+      add("user", file ? "Screenshot sent" : text);
+      add("assistant", data.response);
+    }
     message.value = "";
     resetFile();
     notice("");
   } catch { notice("No reply. Check the backend connection and retry."); }
-  finally { busy = false; lock(false); }
+  finally { resetConsent(); busy = false; lock(false); }
 };

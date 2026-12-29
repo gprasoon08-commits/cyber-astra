@@ -17,6 +17,8 @@ from backend.config import load_settings
 
 @pytest.fixture
 def api(monkeypatch):
+    monkeypatch.setenv("VIRUSTOTAL_API_KEY", "")
+    monkeypatch.setenv("GOOGLE_SAFE_BROWSING_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
     monkeypatch.setenv("GEMINI_LIVE_MODEL", "synthetic-live")
     monkeypatch.setenv("GEMINI_MODEL", "synthetic-text")
@@ -43,11 +45,11 @@ def test_invalid_link(api, url):
     mock.assert_not_called()
 
 
-def test_link_as_text(api):
+def test_link_without_provider_is_private(api):
     client, mock = api
-    url = "https://example.invalid/kyc"
-    assert client.post("/api/link", json={"message":url,"language":"telugu"}).is_success
-    assert url in mock.await_args.kwargs["contents"]
+    url = "https://example.com/kyc"
+    assert client.post("/api/link", json={"message":url,"language":"telugu","consent":True}).is_success
+    mock.assert_not_called()  # No configured provider, so no URL goes to Gemini.
 
 
 @pytest.mark.parametrize("mime,raw,code", [

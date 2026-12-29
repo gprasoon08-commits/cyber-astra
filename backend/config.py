@@ -9,6 +9,8 @@ class Settings(BaseModel):
     api_key: SecretStr
     model: str
     live_model: str
+    vt_key: SecretStr = SecretStr("")
+    browsing_key: SecretStr = SecretStr("")
 
     @property
     def missing(self) -> list[str]:
@@ -23,4 +25,6 @@ def load_settings() -> Settings:
         return (os.getenv(name, local.get(name)) or "").strip()
 
     return Settings(api_key=SecretStr(read("GEMINI_API_KEY")), model=read("GEMINI_MODEL"),
+                    vt_key=SecretStr(read("VIRUSTOTAL_API_KEY")),
+                    browsing_key=SecretStr(read("GOOGLE_SAFE_BROWSING_API_KEY")),
                     live_model=read("GEMINI_LIVE_MODEL"))

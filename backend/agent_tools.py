@@ -1,10 +1,13 @@
 """The only actions available to Gemini. All are local and session-scoped."""
+import time
+
 from google.genai import types
 from pydantic import ValidationError
 
 from .incident_schema import Update
 
 DESCRIPTIONS = {
+    "check_url_reputation": "Read the latest approved URL evidence in this case. No arguments. Never supply a URL.",
     "get_incident_context": "Read the current provisional incident and unanswered fields.",
     "update_incident_context": "Record only explicit facts and tentative category/intent. Omit unknown fields.",
     "get_emergency_guidance": "Immediate action if funds were transferred or deducted.",
@@ -50,6 +53,10 @@ def execute(case, name, args):
     elif args:
         raise ValueError("Unexpected arguments")
     case.tools.append(name)
+    if name == "check_url_reputation":
+        if case.evidence and time.monotonic() < case.evidence_until:
+            return case.evidence
+        return {"status": "INSUFFICIENT_DATA", "action": "Use URL mode and approve a new lookup."}
     if name == "get_emergency_guidance":
         return {"advice": EMERGENCY[case.language]}
     if name == "get_reporting_guidance":

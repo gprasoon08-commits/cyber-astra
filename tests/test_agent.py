@@ -16,6 +16,8 @@ from backend.session_manager import COOKIE, Case, Sessions, sessions
 
 @pytest.fixture
 def api(monkeypatch):
+    monkeypatch.setenv("VIRUSTOTAL_API_KEY", "")
+    monkeypatch.setenv("GOOGLE_SAFE_BROWSING_API_KEY", "")
     for name in ("GEMINI_MODEL", "GEMINI_LIVE_MODEL", "GEMINI_API_KEY"):
         monkeypatch.setenv(name, "synthetic")
     monkeypatch.setattr(main, "settings", load_settings())
@@ -188,14 +190,14 @@ def test_image_and_link_use_same_case(api):
     from PIL import Image
 
     client, mock = api
-    client.post("/api/link", json={"message":"https://example.invalid", "language":"english"})
+    client.post("/api/link", json={"message":"https://example.com", "language":"english", "consent":True})
     image = BytesIO()
     Image.new("RGB", (8,8)).save(image, "PNG")
     res = client.post("/api/screenshot?language=telugu", content=image.getvalue(),
                       headers={"content-type":"image/png"})
     prompt = mock.await_args.kwargs["config"].system_instruction
     assert '"category": "link"' in prompt and "లింక్" in res.text
-    assert "example.invalid" not in prompt
+    assert "example.com" not in prompt
 
 
 def test_provider_identifies_loss(api):

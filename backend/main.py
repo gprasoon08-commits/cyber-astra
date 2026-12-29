@@ -1,3 +1,5 @@
+import re
+import time
 from io import BytesIO
 from pathlib import Path
 
@@ -6,7 +8,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.concurrency import run_in_threadpool
 from google.genai import types
 from PIL import Image
-from pydantic import HttpUrl, field_validator
+from .threat_intel.schemas import Lookup, Status as ReputationStatus
+from .threat_intel.service import service
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -96,6 +99,8 @@ async def emergency(language: Language = "english"):
 
 @app.post("/api/chat")
 async def chat(data: ChatRequest, case=Depends(browser_case)) -> ChatResponse:
+    if re.search(r"(?i)https?:|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/|\b)", data.message) and not agent.reports_loss(data.message):
+        raise HTTPException(422, "Use URL mode to review a public link and approve sharing.")
     return await respond(data, case)
 
 
@@ -124,26 +129,57 @@ async def ask(data, case, image):
     return agent.finish(case, reply)
 
 
-class LinkRequest(ChatRequest):
-    message: HttpUrl
-
-    @field_validator("message", mode="before")
-    @classmethod
-    def check_link(cls, value):
-        if (not isinstance(value, str) or len(value) > 1800
-                or not value.lower().startswith(("http://", "https://"))
-                or any(c.isspace() for c in value)):
-            raise ValueError("Invalid URL")
-        return value
+@app.get("/api/reputation/providers")
+async def providers():
+    return {"virustotal": bool(settings.vt_key.get_secret_value()),
+            "google": bool(settings.browsing_key.get_secret_value())}
 
 
 @app.post("/api/link")
-async def link(data: LinkRequest, case=Depends(browser_case)) -> ChatResponse:
-    url = data.message
-    if url.username or url.password or len(str(url)) > 1800:
-        raise HTTPException(422, "Use a shorter HTTP(S) link without credentials.")
-    return await respond(ChatRequest(language=data.language,
-        message=f"Explain warning signs in this URL string without opening it: {url}"), case, source="link")
+async def link(data: Lookup, case=Depends(browser_case)):
+    if case.busy:
+        raise HTTPException(409, "Finish the current turn first.")
+    case.busy = True
+    case.evidence = None
+    try:
+        try:
+            masked, evidence = await service.lookup(data, settings)
+        except TimeoutError:
+            raise HTTPException(503, "Reputation service busy. Try again later.") from None
+        except PermissionError:
+            raise HTTPException(403, "Consent is required for this lookup.") from None
+        except ValueError:
+            raise HTTPException(422, "Use a public HTTP(S) domain without private details, ports, query or fragment.") from None
+
+        case.language = data.language
+        agent.observe(case, "", "link")
+        case.evidence = evidence.model_dump(mode="json")
+        case.evidence_until = time.monotonic() + evidence.valid_for
+        urgent = agent.priority(case)
+        explanation = None
+        if not urgent and not settings.missing and evidence.status != ReputationStatus.DOWN:
+            prompt = ChatRequest(language=data.language, message=(
+                "Call check_url_reputation. Give one short preventive explanation based only on "
+                "these normalized facts. No counts, provider names, URLs or verdicts. "
+                + evidence.model_dump_json()))
+            try:
+                answer = await gemini_client.generate(prompt, settings, case)
+                if not agent.UNSAFE.search(answer) and not re.search(
+                    r"(?i)https?:|virustotal|google|\d|\bsafe\b|malicious|confirmed|verified|harmless|detected", answer
+                ):
+                    explanation = answer
+            except gemini_client.GeminiError:
+                pass  # Provider evidence survives a model outage.
+        actions = {
+            "english": "Do not open the link. Verify through the official app. No result proves safety.",
+            "telugu": "లింక్ తెరవవద్దు. అధికారిక యాప్ ద్వారా తనిఖీ చేయండి. ఏ ఫలితమూ భద్రతకు హామీ కాదు.",
+            "tenglish": "Link open cheyakandi. Official app lo verify cheyandi. Safety guarantee ledu.",
+        }
+        advice = urgent or agent.finish(case, actions[data.language])
+        return {"success": True, "language": data.language, "response": advice,
+                "masked_url": masked, "evidence": evidence, "explanation": explanation}
+    finally:
+        case.busy = False
 
 
 def check_image(raw, mime):

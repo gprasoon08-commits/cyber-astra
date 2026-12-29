@@ -34,7 +34,7 @@
 <h3 id="ready">Tap to speak</h3>
 <p id="hint" role="status">Describe what happened in your own words.</p>
 <button id="start"><svg><use href="#mic"/></svg><span>Start voice session</span></button>
-<small>Voice audio is sent to Google Gemini.</small>
+<small>Gemini receives audio. Never read private links aloud.</small>
 </section>
 <section class="conversation">
 <div class="row"><h2>Conversation</h2><button id="clear" title="Clear conversation and start a new incident"><svg><use href="#bin"/></svg>Clear</button></div>
@@ -49,6 +49,7 @@
 <button type="button" data-mode="screenshot" aria-pressed="false"><svg><use href="#image"/></svg>Screenshot</button>
 <button type="button" disabled><svg><use href="#share"/></svg>Direct Share <small>Soon</small></button>
 </div>
+<div id="permission" hidden><label><input type="checkbox" id="consent"><span id="consentText"></span></label><small id="attribution" hidden>Google results may be incomplete or incorrect. <a href="https://developers.google.com/safe-browsing/v4/advisory" target="_blank" rel="noopener noreferrer">Advisory provided by Google</a></small></div>
 <div id="compose">
 <textarea id="message" aria-label="Your message" rows="2" maxlength="2000" placeholder="Type your message here…" autocomplete="off"></textarea>
 <div id="upload" hidden><label>PNG or JPEG · up to 3 MB<input type="file" id="file" accept="image/png,image/jpeg"></label><img id="preview" alt="Screenshot preview" hidden></div>

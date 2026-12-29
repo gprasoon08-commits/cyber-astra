@@ -6,7 +6,7 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 3 implemented.** Text, URL text review, screenshots and Gemini Live share a temporary incident summary. The assistant supports tentative classification, adaptive questions and five controlled tools. Direct Share, external intelligence, scoring, persistent storage, complaints and government integration remain outside this build.
+**Phase 4 implemented.** The URL interface retrieves existing reputation evidence after consent. VirusTotal is primary and Google Safe Browsing is optional. The six controlled Gemini tools include a read-only evidence tool. Provider tests used mocks. No live provider result is claimed.
 
 The project owner reported successful initial Phase 2 text and English voice tests. Phase 3 automated tests use simulated Gemini responses. Real tool selection, spoken follow-ups and multilingual quality still need manual testing.
 
@@ -36,7 +36,7 @@ A citizen could describe a message in their preferred language or share a screen
 | Backend | Python and FastAPI |
 | AI | Google Gemini API via the google-genai SDK |
 | Storage | SQLite planned |
-| Threat intelligence | Google Safe Browsing or VirusTotal, to be selected |
+| Threat intelligence | VirusTotal v3 and optional Google Safe Browsing v5 |
 | Version control | Git and GitHub |
 
 ## Planned system architecture
@@ -55,10 +55,65 @@ A citizen could describe a message in their preferred language or share a screen
 | 1 | FastAPI and Gemini text integration | Implemented, initial user test reported |
 | 2 | Frontend, Gemini Live bridge and screenshot input | Implemented, initial user test reported |
 | 3 | Session context, adaptive questions and Gemini tools | Implemented, live verification pending |
-| 4 | PWA sharing and NGINX | Proposed |
-| 5 | Complaint review, portal handoff and end-to-end demo testing | Proposed |
+| 4 | Consented URL reputation lookups | Implemented, live verification pending |
+| 5 | Explainable risk assessment | Proposed |
 
 Test each module and obtain approval before advancing.
+
+## Phase 4 — Checking a public link
+
+Threat intelligence is evidence collected by security services. A possible clue, such as a suspicious URL, is an **indicator of compromise** (IOC). Its reputation describes what those services have observed. A false positive flags a legitimate site. A false negative misses a harmful one. A new fraud site may have no report at all.
+
+An API request is a question sent to a service. Its response supplies facts or an error. A quota limits how many questions you can ask. Gemini explains these facts and suggests precautions. The backend alone fills the evidence panel.
+
+```text
+URL mode → explicit consent → FastAPI validates original public URL
+                           → check short-lived cache
+                           → VirusTotal report + optional Google Safe Browsing
+                           → normalized evidence and masked URL → browser
+                           → temporary evidence → Gemini explanation or Live follow-up
+```
+
+### Provider setup
+
+Use only for an eligible non-commercial educational demo. Check current account conditions before enabling either service. If eligibility is uncertain leave the corresponding key blank. Do not use a personal key for a business deployment.
+
+1. For VirusTotal, go to the [official account page](https://www.virustotal.com/gui/join-us), sign in, open your profile and select API key. Put the key after VIRUSTOTAL_API_KEY= in the local .env file. The [public API](https://docs.virustotal.com/reference/public-vs-premium-api) is free and limited to 4 requests per minute and 500 per day. It excludes commercial products and business workflows that do not contribute new files. Premium access requires separate terms. The app reads existing reports only and never submits scans.
+2. Optional Google Safe Browsing is for [non-commercial use](https://developers.google.com/safe-browsing/terms). In [Google Cloud Console](https://console.cloud.google.com/), choose an eligible project, enable Safe Browsing API in APIs & Services → Library, then choose Credentials → Create credentials → API key. Restrict it to Safe Browsing API and where practical the server IP. Put it after GOOGLE_SAFE_BROWSING_API_KEY= in .env. Review [usage rules and quota](https://developers.google.com/safe-browsing/v4/usage-limits) and your project's Quotas page. No universal quota is assumed. Commercial use requires a different service such as paid Web Risk, which is outside this project.
+3. Keep GEMINI_API_KEY, GEMINI_MODEL and GEMINI_LIVE_MODEL unchanged. The old generic THREAT_INTEL_* placeholders are unused. Restart Uvicorn. Opening /api/reputation/providers shows which keys are present, without verifying access. No keys means no external reputation calls. The rest of the app still works with its existing configuration.
+
+### Code guide
+
+| File | Input, work and result | Example |
+| --- | --- | --- |
+| backend/threat_intel/__init__.py | Marks the directory as an importable Python package. It does no network work. | FastAPI imports the service. |
+| backend/threat_intel/schemas.py | Lookup validates the request. Counts, Finding and Evidence give both clients a shared response shape. | An invalid count cannot become a detection. |
+| backend/threat_intel/virustotal.py | request encodes the exact URL with unpadded URL-safe base64. parse reads engine counts and analysis time from an existing report. | A missing report remains unknown. |
+| backend/threat_intel/safe_browsing.py | request asks Google's v5 service about one URL. parse returns categories and Google's cache lifetime. | SOCIAL_ENGINEERING may indicate phishing. |
+| backend/threat_intel/service.py | validate rejects unsafe input. lookup checks consent, calls configured providers concurrently and combines findings. fetch sends only fixed GET requests using HTTPX. | One timeout cannot erase a detection from the other provider. |
+| tests/test_threat_intel.py | Uses synthetic requests and simulated HTTP responses to check safety, limits, caching and Gemini tool arguments. | An unauthorized second URL cannot trigger a lookup. |
+
+The browser sends POST /api/link with message, language and consent=true. The checkbox resets after edits and submissions. Earlier clients must add consent. Even a reversible base64 identifier reveals the URL to VirusTotal. Google receives the full indicator if enabled. Providers may retain lookups. The app does not browse the submitted destination, follow redirects, resolve its host or submit unknown links for scanning. Server-side request forgery (SSRF) would mean tricking the backend into fetching an arbitrary location. Only the two fixed service hosts are contacted for reputation checks.
+
+Use public URLs only. The app intentionally rejects IP literals, single-label and common local or reserved names, credentials, ports, query strings, fragments, percent escapes, common secret markers and long opaque segments. Some valid links will be refused. Pattern checks cannot identify every secret or private DNS name. Never remove security checks or truncate a private URL to force a result. Never say private links aloud or include them in screenshots. Voice and images already go to Gemini, with no automatic reputation submission. Ordinary chat redirects recognized URLs to URL mode.
+
+### Reading the evidence
+
+- MALICIOUS_INDICATORS_FOUND means a malicious detection or Google threat match. SUSPICIOUS_INDICATORS_FOUND means a suspicious engine finding without a stronger indicator.
+- NO_KNOWN_THREAT_FOUND means at least one usable response had no detections and none reported a threat. Other providers may still be unavailable. Check each row.
+- INSUFFICIENT_DATA includes missing reports and empty analysis. PROVIDER_UNAVAILABLE means no usable service response. No status guarantees safety.
+- Checked is the lookup result time. Analyzed is the provider's analysis time when available. Old reports can be stale. Google warnings are attributed separately and can be incomplete or incorrect.
+- HTTPX uses a six-second deadline per provider and zero automatic retries. A 429 rate limit starts a cooldown. VirusTotal calls are also capped at four per rolling minute per process. Daily quotas apply across clients. Up to 256 results are cached in memory by a digest of the key and indicator. VirusTotal reports expire after three minutes, missing reports after one minute. Google matches and misses use cacheDuration. Restart clears memory.
+- check_url_reputation takes no arguments. It returns only the latest approved case evidence for at most three minutes and no longer than its cache lifetime. A new link requires fresh approval. The UI never takes provider fields from Gemini. AI wording may be wrong or omitted. Live tools require a compatible model. Basic voice fallback cannot call tools. No numerical risk score is calculated.
+
+### Manual checks
+
+1. Open /app/ and select URL. Enter the reserved example https://example.com/kyc. Confirm that Send without consent does not run a lookup. Approve only if you accept the disclosure. With both keys blank expect provider unavailable. With a key the actual outcome depends on provider records.
+2. Enter https://example.com/kyc?token=synthetic or http://127.0.0.1 and verify rejection without a provider request. Do not click test indicators.
+3. After an approved lookup ask “What did the last report mean?” in text or voice. Repeat in Telugu and Tenglish. Clear the case, then check that the tool cannot read the previous result.
+4. Use synthetic tests for positive detections. No dangerous URL is needed. Gemini and provider accounts, live voice quality and real quotas still require manual verification.
+
+Provider references include [VirusTotal URL identifiers](https://docs.virustotal.com/reference/url), [GET URL report](https://docs.virustotal.com/reference/url-info), [report fields](https://docs.virustotal.com/reference/url-object), [Google v5 URL search](https://developers.google.com/safe-browsing/reference/rest/v5/urls/search) and the [Google advisory](https://developers.google.com/safe-browsing/v4/advisory).
 
 ## Phase 3 walkthrough
 
@@ -89,13 +144,14 @@ Text, link, screenshot or microphone
 - **backend/incident_schema.py** defines a small incident form. Update accepts only listed choices and true/false facts. Incident.missing() uses those facts to return unanswered fields in order. For example, after a click, sharing sensitive information matters. No field accepts the actual password.
 - **backend/session_manager.py** keeps separate forms for different browsers. browser_case uses a random cookie to find or create a Case. Case.apply saves a validated change. Case.context produces a short summary for Gemini. Sessions.get and expire remove stale or excess cases. For example, one browser's yes can mean clicked while another browser is still describing a call.
 - **backend/agent.py** decides what happens next. observe recognizes common statements, priority returns urgent or reporting advice locally, and instructions combines the selected language with known facts. complete sends the current input to Gemini and passes its tool requests to ToolBudget. finish selects one outstanding text question. For example, a yes following a question about sharing can trigger a payment question.
-- **backend/agent_tools.py** describes the five available actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
+- **backend/agent_tools.py** describes the six available actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
 - **tests/test_agent.py** sends synthetic requests and simulated SDK replies through the application. It checks the answers, case boundaries and permitted actions. For example, a mock model requesting a shell command must receive no access.
 
 ### Available functions
 
 | Function | Inputs and result |
 | --- | --- |
+| check_url_reputation | No arguments. Read only the latest approved evidence for this session. |
 | get_incident_context | No arguments. Returns the current case summary and missing facts. |
 | update_incident_context | Takes only known fields such as channel, clicked, requested, shared, lost_money, ongoing, category or intent. Returns the updated summary. |
 | get_emergency_guidance | No arguments. Returns immediate bank and 1930 advice in the selected language. |
@@ -110,7 +166,7 @@ Use one server process. A random HttpOnly, SameSite=Strict cookie identifies a b
 
 The in-memory store holds at most 256 cases, 10 recent structured updates and 16 tool names per case. Cases expire after 20 minutes without access, when displaced, or on server restart. The application keeps no permanent transcript, URL, screenshot or recording. Current content is processed by Gemini and displayed in the browser. The provider's own data policies apply. Do not send real secrets.
 
-Classification is provisional. Local phrase matching can miss or misread statements, particularly quoted text, negation and mixed speech. A recorded loss keeps emergency guidance active until Clear. If a loss is missed, use the emergency banner or /api/emergency immediately. Live speech requires connectivity. Transcripts and model updates can be incomplete. Prompt instructions and limited text checks cannot guarantee every reply is correct or safe. The Live audio stream is not screened sentence by sentence. No external verification is performed.
+Classification is provisional. Local phrase matching can miss or misread statements, particularly quoted text, negation and mixed speech. A recorded loss keeps emergency guidance active until Clear. If a loss is missed, use the emergency banner or /api/emergency immediately. Live speech requires connectivity. Transcripts and model updates can be incomplete. Prompt instructions and limited text checks cannot guarantee every reply is correct or safe. The Live audio stream is not screened sentence by sentence. Only consented URL lookups use external reputation sources.
 
 ### Phase 3 manual checks
 
@@ -133,7 +189,7 @@ The FastAPI application in `backend/main.py` limits chat and URL requests to 32 
 | GET | /api/status | Key and model presence only. Connectivity is always unverified here because this route never calls Google. |
 | POST | /api/chat | Process one message and return success, response and language |
 | GET | /app/ | Browser interface and assets |
-| POST | /api/link | Validate HTTP(S) URL text and ask Gemini about warning signs without visiting it |
+| POST | /api/link | Check a public HTTP(S) URL with explicit consent |
 | POST | /api/screenshot?language=english | Raw PNG or JPEG body up to 3 MiB and 8 megapixels. Pillow checks and re-encodes the image in memory before sending to Gemini. |
 | WebSocket | /api/voice?language=english | Same-origin audio and transcription stream |
 | POST | /api/session | Establish or refresh the case before voice |
@@ -148,7 +204,7 @@ See Google's [Live guide](https://ai.google.dev/gemini-api/docs/live-guide) and 
 
 ## Windows PowerShell setup
 
-Install Python 3.12 with the Windows Python launcher. Open PowerShell in the Phase 3 project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
+Install Python 3.12 with the Windows Python launcher. Open PowerShell in the Phase 4 project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -158,7 +214,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
-For live testing, create a key in [Google AI Studio](https://aistudio.google.com/apikey) with an eligible account. Enter it only after GEMINI_API_KEY= in your local .env. Keep GEMINI_MODEL=gemini-3.1-flash-lite or select another [supported text model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). If upgrading from Phase 0, fill in the existing blank model field and set GEMINI_LIVE_MODEL=gemini-3.1-flash-live-preview. If upgrading from Phase 1, replace the old blank Live setting too. No threat provider or database setup is needed. Save, close and run the following command.
+For live testing, create a key in [Google AI Studio](https://aistudio.google.com/apikey) with an eligible account. Enter it only after GEMINI_API_KEY= in your local .env. Keep GEMINI_MODEL=gemini-3.1-flash-lite or select another [supported text model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). If upgrading from Phase 0, fill in the existing blank model field and set GEMINI_LIVE_MODEL=gemini-3.1-flash-live-preview. If upgrading from Phase 1, replace the old blank Live setting too. Configure reputation keys as described above if eligible. No database is needed. Save, close and run the following command.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-access-log --ws-max-size 8192
@@ -184,7 +240,7 @@ A successful live call returns success=true, a nonempty response and the request
 
 1. Open /app/ in current Chrome or Edge. Backend connected only checks /health. Send the fictional KYC example above. Confirm a reply through FastAPI.
 2. Select each language, start voice and allow the microphone. Ask about a fictional suspicious call. Check the transcripts if returned, listen for a clear answer and ask a follow-up after playback. Stop and verify the browser microphone indicator clears. Restart. Test denial and switch to text.
-3. In URL mode reject plain text and try https://example.invalid/kyc as inert input. No link is fetched. In Screenshot mode use a synthetic image without personal details. Check the preview, then send. Try an invalid type too.
+3. In URL mode reject plain text and follow the Phase 4 manual checks. No link is fetched. In Screenshot mode use a synthetic image without personal details. Check the preview, then send. Try an invalid type too.
 4. Use Clear to remove the case, visible messages and drafts. For a phone test, use a trusted HTTPS development environment with WSS.
 
 ### Troubleshooting

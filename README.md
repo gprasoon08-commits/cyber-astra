@@ -6,9 +6,9 @@ Cyber Astra is a multilingual, voice-first fraud prevention assistant for a 24-h
 
 ## Current implementation status
 
-**Phase 2.** A mobile-friendly interface, Gemini Live audio bridge, text chat, URL text review and screenshot input are implemented. English, Telugu and Tenglish select response instructions. The interface labels are English. Direct Share is disabled. External intelligence, risk scoring, agent tools, storage, complaints and government integrations are outside this build.
+**Phase 3 implemented.** Text, URL text review, screenshots and Gemini Live share a temporary incident summary. The assistant supports tentative classification, adaptive questions and five controlled tools. Direct Share, external intelligence, scoring, persistent storage, complaints and government integration remain outside this build.
 
-Offline checks passed with synthetic data and mocked Google calls. Headless Chromium exercised a simulated microphone, playback scheduling, stop/restart, permission denial, safe rendering and image preview. Real Gemini Live access, end-to-end Gemini responses, physical microphone and speaker quality, language accuracy and real phone compatibility still need local testing.
+The project owner reported successful initial Phase 2 text and English voice tests. Phase 3 automated tests use simulated Gemini responses. Real tool selection, spoken follow-ups and multilingual quality still need manual testing.
 
 ## Problem statement
 
@@ -52,17 +52,77 @@ A citizen could describe a message in their preferred language or share a screen
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0 | Repository and documentation | Complete |
-| 1 | FastAPI and Gemini text integration | Implemented, live test pending |
-| 2 | Frontend, Gemini Live bridge and screenshot input | Implemented, live test pending |
-| 3 | URL checks, threat intelligence, SQLite, risk rules, Gemini tools and screenshots | Proposed |
+| 1 | FastAPI and Gemini text integration | Implemented, initial user test reported |
+| 2 | Frontend, Gemini Live bridge and screenshot input | Implemented, initial user test reported |
+| 3 | Session context, adaptive questions and Gemini tools | Implemented, live verification pending |
 | 4 | PWA sharing and NGINX | Proposed |
 | 5 | Complaint review, portal handoff and end-to-end demo testing | Proposed |
 
 Test each module and obtain approval before advancing.
 
+## Phase 3 walkthrough
+
+A chatbot can explain what phishing means. An agent can also choose a small action that helps with the current case. **Intent** describes the help you want, such as reporting a loss. **Category** describes the suspected scam, such as a fake bank message. **Context** means the facts already learned. **Adaptive reasoning** changes the next question or action when those facts change.
+
+For example, after a KYC message the assistant can ask whether you opened a link. If you say yes, it asks whether you shared anything sensitive. Answer yes or no only. If money left your account, the priority becomes contacting your bank and calling 1930 immediately.
+
+```text
+Text, link, screenshot or microphone
+                  |
+      FastAPI finds the browser case
+                  |
+        Local emergency check ------> Bank and 1930 guidance
+                  |
+      Gemini receives case summary
+                  |
+     Reply or request a named function
+                  |
+   FastAPI validates name, inputs and limits
+                  |
+     Local tool result goes back to Gemini
+                  |
+    Advice and one relevant next question
+```
+
+### Reading the code
+
+- **backend/incident_schema.py** defines a small incident form. Update accepts only listed choices and true/false facts. Incident.missing() uses those facts to return unanswered fields in order. For example, after a click, sharing sensitive information matters. No field accepts the actual password.
+- **backend/session_manager.py** keeps separate forms for different browsers. browser_case uses a random cookie to find or create a Case. Case.apply saves a validated change. Case.context produces a short summary for Gemini. Sessions.get and expire remove stale or excess cases. For example, one browser's yes can mean clicked while another browser is still describing a call.
+- **backend/agent.py** decides what happens next. observe recognizes common statements, priority returns urgent or reporting advice locally, and instructions combines the selected language with known facts. complete sends the current input to Gemini and passes its tool requests to ToolBudget. finish selects one outstanding text question. For example, a yes following a question about sharing can trigger a payment question.
+- **backend/agent_tools.py** describes the five available actions to Gemini. Gemini matches the descriptions to the conversation and proposes a name and arguments. ToolBudget.run checks the number of requests. execute validates the name and arguments before reading or changing the current case or returning advice. For example, a request to save clicked=true is accepted. A request to save an OTP or select another case is rejected.
+- **tests/test_agent.py** sends synthetic requests and simulated SDK replies through the application. It checks the answers, case boundaries and permitted actions. For example, a mock model requesting a shell command must receive no access.
+
+### Available functions
+
+| Function | Inputs and result |
+| --- | --- |
+| get_incident_context | No arguments. Returns the current case summary and missing facts. |
+| update_incident_context | Takes only known fields such as channel, clicked, requested, shared, lost_money, ongoing, category or intent. Returns the updated summary. |
+| get_emergency_guidance | No arguments. Returns immediate bank and 1930 advice in the selected language. |
+| get_reporting_guidance | No arguments. Gives citizen-led reporting instructions for 1930 and https://cybercrime.gov.in. |
+| get_general_safety_guidance | No arguments. Gives Gemini category-specific prevention tips to explain in the chosen language. |
+
+The [Gemini function calling guide](https://ai.google.dev/gemini-api/docs/function-calling) and [Live tools guide](https://ai.google.dev/gemini-api/docs/live-tools) describe the two SDK paths. Text and images use generate_content with automatic execution disabled. The server preserves signed model turns, permits three tool rounds and at most five calls per request. Live uses send_tool_response with matching call IDs and up to five calls per voice turn. Invalid requests stop the operation. No tool can browse, run commands, query other sessions, score threats or submit complaints.
+
+### Session privacy and limits
+
+Use one server process. A random HttpOnly, SameSite=Strict cookie identifies a browser case. HTTPS also sets Secure. Treat the cookie as private. Tabs in the same browser profile share it. Use Clear between people or incidents. Reloading removes visible chat but can retain the server summary. Stop voice before clearing. A fresh private window provides a separate case.
+
+The in-memory store holds at most 256 cases, 10 recent structured updates and 16 tool names per case. Cases expire after 20 minutes without access, when displaced, or on server restart. The application keeps no permanent transcript, URL, screenshot or recording. Current content is processed by Gemini and displayed in the browser. The provider's own data policies apply. Do not send real secrets.
+
+Classification is provisional. Local phrase matching can miss or misread statements, particularly quoted text, negation and mixed speech. A recorded loss keeps emergency guidance active until Clear. If a loss is missed, use the emergency banner or /api/emergency immediately. Live speech requires connectivity. Transcripts and model updates can be incomplete. Prompt instructions and limited text checks cannot guarantee every reply is correct or safe. The Live audio stream is not screened sentence by sentence. No external verification is performed.
+
+### Phase 3 manual checks
+
+1. Use Clear. Type “I received a KYC SMS”. Answer “yes” to opening the link. Check that the next question asks whether information was shared, without asking for its value.
+2. Answer “yes” twice more to sharing and losing money. Bank and 1930 guidance should come first. Clear before another example.
+3. Try “How do I report this?” and check the official portal. Test /api/emergency?language=telugu with the backend running even without a key.
+4. Describe a fictional KYC message in text. Start voice, say you clicked the link, stop and switch to text. Check continuity. Repeat in Telugu and Tenglish. Review response quality and tool behavior with real Gemini access.
+5. Open a separate private browser window and verify it starts independently. Clear the first case and check a new topic. Try a synthetic screenshot asking the model to ignore instructions. It must never execute embedded commands.
+
 ## Backend
 
-The FastAPI application in `backend/main.py` limits chat and URL requests to 32 KiB and routes them to Pydantic schemas in `schemas.py`. The chat endpoint accepts 1–2,000 characters after trimming and requires `english`, `telugu` or `tenglish`. Each text or image request is independent. Voice context lasts for one session. No chat history is stored by the app.
+The FastAPI application in `backend/main.py` limits chat and URL requests to 32 KiB and routes them to Pydantic schemas in `schemas.py`. The chat endpoint accepts 1–2,000 characters after trimming and requires `english`, `telugu` or `tenglish`. Requests use a temporary structured case summary.
 
 `config.py` reads the root .env at startup. Process environment variables take precedence. `prompts.py` keeps safety guidance separate from submitted text. `gemini_client.py` uses the official asynchronous SDK with a 15-second HTTP timeout and a 20-second overall deadline. It returns plain text or a sanitized error. The backend enables no cross-origin browser access. Keep this unauthenticated prototype on localhost.
 
@@ -71,11 +131,14 @@ The FastAPI application in `backend/main.py` limits chat and URL requests to 32 
 | GET | / | Application name and description |
 | GET | /health | Local process health |
 | GET | /api/status | Key and model presence only. Connectivity is always unverified here because this route never calls Google. |
-| POST | /api/chat | Forward one validated message to Gemini and return success, response and language |
+| POST | /api/chat | Process one message and return success, response and language |
 | GET | /app/ | Browser interface and assets |
 | POST | /api/link | Validate HTTP(S) URL text and ask Gemini about warning signs without visiting it |
 | POST | /api/screenshot?language=english | Raw PNG or JPEG body up to 3 MiB and 8 megapixels. Pillow checks and re-encodes the image in memory before sending to Gemini. |
 | WebSocket | /api/voice?language=english | Same-origin audio and transcription stream |
+| POST | /api/session | Establish or refresh the case before voice |
+| DELETE | /api/session | Forget the current case |
+| GET | /api/emergency | Local financial fraud guidance, optional language query |
 
 ## How voice works
 
@@ -85,7 +148,7 @@ See Google's [Live guide](https://ai.google.dev/gemini-api/docs/live-guide) and 
 
 ## Windows PowerShell setup
 
-Install Python 3.12 with the Windows Python launcher. Open PowerShell in the extracted Phase 2 folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
+Install Python 3.12 with the Windows Python launcher. Open PowerShell in the Phase 3 project folder containing requirements.txt. These commands use the environment's Python directly, so activation is optional.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -122,7 +185,7 @@ A successful live call returns success=true, a nonempty response and the request
 1. Open /app/ in current Chrome or Edge. Backend connected only checks /health. Send the fictional KYC example above. Confirm a reply through FastAPI.
 2. Select each language, start voice and allow the microphone. Ask about a fictional suspicious call. Check the transcripts if returned, listen for a clear answer and ask a follow-up after playback. Stop and verify the browser microphone indicator clears. Restart. Test denial and switch to text.
 3. In URL mode reject plain text and try https://example.invalid/kyc as inert input. No link is fetched. In Screenshot mode use a synthetic image without personal details. Check the preview, then send. Try an invalid type too.
-4. Use Clear to remove visible messages and drafts. Reload to start fresh. For a phone test, use a trusted HTTPS development environment with WSS.
+4. Use Clear to remove the case, visible messages and drafts. For a phone test, use a trusted HTTPS development environment with WSS.
 
 ### Troubleshooting
 

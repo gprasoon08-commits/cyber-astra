@@ -5,7 +5,8 @@ from google import genai
 from google.genai import errors, types
 
 from .config import Settings
-from .prompts import LANGUAGES, SYSTEM
+from .prompts import LANGUAGES
+from .agent import complete, instructions
 from .schemas import ChatRequest
 
 
@@ -17,21 +18,18 @@ class GeminiError(Exception):
         self.status = status
 
 
-async def generate(chat: ChatRequest, settings: Settings, image: types.Part | None = None) -> str:
+async def generate(chat: ChatRequest, settings: Settings, case, image: types.Part | None = None) -> str:
     key = settings.api_key.get_secret_value()
-    instruction = f"{SYSTEM}\nReply in {LANGUAGES[chat.language]}."
+    instruction = instructions(case, LANGUAGES[chat.language])
     try:
         async with asyncio.timeout(20):
             async with genai.Client(
                 api_key=key, vertexai=False,
                 http_options=types.HttpOptions(timeout=15000),
             ).aio as client:
-                result = await client.models.generate_content(
-                    model=settings.model,
-                    contents=[chat.message, image] if image else chat.message,
-                    config=types.GenerateContentConfig(system_instruction=instruction),
-                )
-                answer = result.text
+                answer = await complete(client, settings.model,
+                                        [chat.message, image] if image else chat.message,
+                                        instruction, case)
     except errors.APIError as error:
         if error.code in (401, 403) or error.code == 400 and "API_KEY_INVALID" in str(error):
             raise GeminiError(503, "Check Gemini credentials and access.") from None

@@ -46,7 +46,18 @@ function transcript({type, text}) {
   current[type].textContent += text;
   log.scrollTop = log.scrollHeight;
 }
-$("clear").onclick = () => {
+$("clear").onclick = async () => {
+  busy = true;
+  lock(true);
+  try {
+    const result = await fetch("/api/session", {method:"DELETE", signal:AbortSignal.timeout(5000)});
+    if (!result.ok) throw Error();
+  } catch {
+    return notice("Unable to clear the server session. Check the connection and retry.");
+  } finally {
+    busy = false;
+    lock(false);
+  }
   log.replaceChildren(log.firstElementChild);
   current = {};
   resetFile();

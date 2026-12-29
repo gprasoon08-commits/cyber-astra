@@ -59,6 +59,10 @@ export function voiceSession(language, status, transcript, finished) {
       stream.getAudioTracks()[0].onended = () => stop("Microphone disconnected.");
       capture = new AudioWorkletNode(context, "capture");
       status("Connecting", "Connecting to Gemini Live…");
+      // Establish a same-origin HttpOnly cookie before a voice-first conversation.
+      const session = await fetch("/api/session", {method:"POST", signal:AbortSignal.timeout(5000)});
+      if (stopped) return;
+      if (!session.ok) return stop("Could not start a session. Try again.");
       const url = new URL("/api/voice", location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("language", language);

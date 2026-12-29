@@ -1,7 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.staticfiles import StaticFiles
 from fastapi.concurrency import run_in_threadpool
 from google.genai import types
@@ -11,12 +11,14 @@ from pydantic import HttpUrl, field_validator
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import gemini_client
+from . import agent, gemini_client
+from .session_manager import COOKIE, browser_case, lifespan, sessions
 from .config import load_settings
 from .live import voice
 from .schemas import ChatRequest, ChatResponse, Language, Status
 
 app = FastAPI(
+    lifespan=lifespan,
     title="Cyber Astra API",
     description="Backend foundation for multilingual cyber fraud prevention and intelligent incident response.",
 )
@@ -75,19 +77,51 @@ def status() -> Status:
                   model_configured="GEMINI_MODEL" not in settings.missing)
 
 
+@app.post("/api/session")
+async def start_session(case=Depends(browser_case)):
+    return {"ready": True}
+
+
+@app.delete("/api/session")
+async def clear_session(request: Request, response: Response):
+    sessions.items.pop(request.cookies.get(COOKIE), None)
+    response.delete_cookie(COOKIE)
+    return {"cleared": True}
+
+
+@app.get("/api/emergency")
+async def emergency(language: Language = "english"):
+    return {"response": agent.EMERGENCY[language]}
+
+
 @app.post("/api/chat")
-async def chat(data: ChatRequest) -> ChatResponse:
-    return await respond(data)
+async def chat(data: ChatRequest, case=Depends(browser_case)) -> ChatResponse:
+    return await respond(data, case)
 
 
-async def respond(data, image=None):
+async def respond(data, case, image=None, source="chat"):
+    if case.busy:
+        raise HTTPException(409, "Finish the current session turn first.")
+    case.busy = True
+    try:
+        case.language = data.language
+        agent.observe(case, data.message, source)
+        reply = agent.priority(case) or await ask(data, case, image)
+        return ChatResponse(response=reply, language=data.language)
+    finally:
+        case.busy = False
+
+
+async def ask(data, case, image):
     if settings.missing:
         raise HTTPException(503, "Configure " + ", ".join(settings.missing) + " and restart.")
     try:
-        reply = await gemini_client.generate(data, settings, image)
+        reply = await gemini_client.generate(data, settings, case, image)
     except gemini_client.GeminiError as error:
+        if fallback := agent.priority(case):
+            return fallback
         raise HTTPException(error.status, str(error)) from None
-    return ChatResponse(response=reply, language=data.language)
+    return agent.finish(case, reply)
 
 
 class LinkRequest(ChatRequest):
@@ -104,12 +138,12 @@ class LinkRequest(ChatRequest):
 
 
 @app.post("/api/link")
-async def link(data: LinkRequest) -> ChatResponse:
+async def link(data: LinkRequest, case=Depends(browser_case)) -> ChatResponse:
     url = data.message
     if url.username or url.password or len(str(url)) > 1800:
         raise HTTPException(422, "Use a shorter HTTP(S) link without credentials.")
     return await respond(ChatRequest(language=data.language,
-        message=f"Explain warning signs in this URL string without opening it: {url}"))
+        message=f"Explain warning signs in this URL string without opening it: {url}"), case, source="link")
 
 
 def check_image(raw, mime):
@@ -128,13 +162,13 @@ def check_image(raw, mime):
 
 
 @app.post("/api/screenshot")
-async def screenshot(request: Request, language: Language) -> ChatResponse:
+async def screenshot(request: Request, language: Language, case=Depends(browser_case)) -> ChatResponse:
     mime = request.headers.get("content-type")
     if mime not in {"image/png", "image/jpeg"}:
         raise HTTPException(415, "Use PNG or JPEG.")
     image = await run_in_threadpool(check_image, await request.body(), mime)
     return await respond(ChatRequest(language=language,
-        message="Explain signs of fraud in this screenshot and suggest safe next steps."), image)
+        message="Explain signs of fraud in this screenshot and suggest safe next steps."), case, image, "screenshot")
 
 
 @app.websocket("/api/voice")
